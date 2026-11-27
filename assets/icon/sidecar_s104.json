@@ -1,0 +1,44 @@
+{
+  "schema": "genai-sidecar/1",
+  "job_id": "icon/crystal/s104",
+  "job_hash": "6fb1bfe6b662dffbec70a2b589b9ecd20f4505033725a741660114ea45672cb4",
+  "task": "graph",
+  "identity": {
+    "backend": "comfyui",
+    "task": "graph",
+    "graph_sha256": "5479f7427bd81d4ff0e65d3c9d91525c6a1fc29c303623a02d9db7bcbdd22b8d"
+  },
+  "params": {
+    "graph": "qwen_edit_2511_api.json",
+    "set_inputs": {
+      "image": "7.image"
+    },
+    "set": {
+      "10.prompt": "Repaint this low-resolution game sprite as a polished high-resolution digital illustration of a glowing faceted cyan crystal, the way a modern HD remaster redraws classic pixel art. Keep the exact silhouette, position, size, facet layout and colours, and keep the two small four-point sparkles where they are. Smooth clean edges, crisp glassy facets with a soft inner glow, gentle rim light from the upper left. Keep the plain dark navy background. No pixels, no dithering, no text, no frame, add nothing.",
+      "15.seed": 104,
+      "17.filename_prefix": "icon/crystal_s104"
+    }
+  },
+  "notes": {
+    "_why": "plugin icon, HD half of the split"
+  },
+  "inputs": {
+    "image": {
+      "path": "qwen_input_1024.png",
+      "sha256": "4134f8dbd71e407072d69e897595c5faa635189d83b52386016cdbcb14ea38ad"
+    }
+  },
+  "outputs": [
+    {
+      "file": "hd_s104.png",
+      "sha256": "56307af3ecb650e2eabd8388693017ef4147cc32313f07562ec45561f59a8ef8"
+    }
+  ],
+  "seed": null,
+  "request_id": "3c16991b-608d-4cea-8fa6-cafc6bc3e7a5",
+  "elapsed_s": 6.25,
+  "started_at": "2026-11-27T03:05:34+00:00",
+  "finished_at": "2026-11-27T03:05:40+00:00",
+  "tool": "classic-remake genai 0.1.0",
+  "endpoint": "<LAN ComfyUI, omitted>"
+}

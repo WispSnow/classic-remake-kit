@@ -1,0 +1,80 @@
+{
+ "jobs": [
+  {
+   "id": "icon/crystal/s101",
+   "task": "graph",
+   "inputs": {
+    "image": "qwen_input_1024.png"
+   },
+   "params": {
+    "graph": "qwen_edit_2511_api.json",
+    "set_inputs": {
+     "image": "7.image"
+    },
+    "set": {
+     "10.prompt": "Repaint this low-resolution game sprite as a polished high-resolution digital illustration of a glowing faceted cyan crystal, the way a modern HD remaster redraws classic pixel art. Keep the exact silhouette, position, size, facet layout and colours, and keep the two small four-point sparkles where they are. Smooth clean edges, crisp glassy facets with a soft inner glow, gentle rim light from the upper left. Keep the plain dark navy background. No pixels, no dithering, no text, no frame, add nothing.",
+     "15.seed": 101,
+     "17.filename_prefix": "icon/crystal_s101"
+    },
+    "_why": "plugin icon, HD half of the split"
+   }
+  },
+  {
+   "id": "icon/crystal/s102",
+   "task": "graph",
+   "inputs": {
+    "image": "qwen_input_1024.png"
+   },
+   "params": {
+    "graph": "qwen_edit_2511_api.json",
+    "set_inputs": {
+     "image": "7.image"
+    },
+    "set": {
+     "10.prompt": "Repaint this low-resolution game sprite as a polished high-resolution digital illustration of a glowing faceted cyan crystal, the way a modern HD remaster redraws classic pixel art. Keep the exact silhouette, position, size, facet layout and colours, and keep the two small four-point sparkles where they are. Smooth clean edges, crisp glassy facets with a soft inner glow, gentle rim light from the upper left. Keep the plain dark navy background. No pixels, no dithering, no text, no frame, add nothing.",
+     "15.seed": 102,
+     "17.filename_prefix": "icon/crystal_s102"
+    },
+    "_why": "plugin icon, HD half of the split"
+   }
+  },
+  {
+   "id": "icon/crystal/s103",
+   "task": "graph",
+   "inputs": {
+    "image": "qwen_input_1024.png"
+   },
+   "params": {
+    "graph": "qwen_edit_2511_api.json",
+    "set_inputs": {
+     "image": "7.image"
+    },
+    "set": {
+     "10.prompt": "Repaint this low-resolution game sprite as a polished high-resolution digital illustration of a glowing faceted cyan crystal, the way a modern HD remaster redraws classic pixel art. Keep the exact silhouette, position, size, facet layout and colours, and keep the two small four-point sparkles where they are. Smooth clean edges, crisp glassy facets with a soft inner glow, gentle rim light from the upper left. Keep the plain dark navy background. No pixels, no dithering, no text, no frame, add nothing.",
+     "15.seed": 103,
+     "17.filename_prefix": "icon/crystal_s103"
+    },
+    "_why": "plugin icon, HD half of the split"
+   }
+  },
+  {
+   "id": "icon/crystal/s104",
+   "task": "graph",
+   "inputs": {
+    "image": "qwen_input_1024.png"
+   },
+   "params": {
+    "graph": "qwen_edit_2511_api.json",
+    "set_inputs": {
+     "image": "7.image"
+    },
+    "set": {
+     "10.prompt": "Repaint this low-resolution game sprite as a polished high-resolution digital illustration of a glowing faceted cyan crystal, the way a modern HD remaster redraws classic pixel art. Keep the exact silhouette, position, size, facet layout and colours, and keep the two small four-point sparkles where they are. Smooth clean edges, crisp glassy facets with a soft inner glow, gentle rim light from the upper left. Keep the plain dark navy background. No pixels, no dithering, no text, no frame, add nothing.",
+     "15.seed": 104,
+     "17.filename_prefix": "icon/crystal_s104"
+    },
+    "_why": "plugin icon, HD half of the split"
+   }
+  }
+ ]
+}
