@@ -7,7 +7,9 @@ POST /upload/image, GET /view. Workflows must be exported in API format
 Two ways to use it:
 - task "graph": the job names a workflow file and sets node inputs directly;
 - a named task ("image_edit", "i2v", ...): the config maps it to a template
-  workflow plus a binding table, so job files stay provider-neutral.
+  workflow plus a binding table, so job files stay provider-neutral. A binding
+  of null means "this backend accepts the param and ignores it" (for example a
+  hosted-only `resolution`); it still counts towards the job hash.
 """
 
 from __future__ import annotations
@@ -18,10 +20,10 @@ import os
 import time
 import urllib.parse
 import uuid
-from typing import Any
+from typing import Any, Callable
 
 from . import net
-from .base import Backend, BackendError, Job, Result, env_headers, sha256_file
+from .base import Backend, BackendError, Job, RemoteJobFailed, Result, env_headers, sha256_file
 
 RESERVED_PARAMS = {"graph", "set"}
 
@@ -125,64 +127,171 @@ class ComfyUIBackend(Backend):
         subfolder = str(response.get("subfolder") or "")
         return f"{subfolder}/{uploaded}" if subfolder else uploaded
 
+    def _bindings(self, job: Job) -> dict[str, Any]:
+        return dict(self.templates[job.task].get("bind") or {}) if job.task != "graph" else {}
+
+    @staticmethod
+    def _bound_params(job: Job) -> list[str]:
+        return [
+            name for name in job.params if not name.startswith("_") and name not in RESERVED_PARAMS and name != "set_inputs"
+        ]
+
+    def _targets(self, job: Job, bindings: dict[str, Any], name: str, is_input: bool) -> list[str] | None:
+        """Binding targets for an input or param; [] when bound to null (ignored); None when unbound."""
+        if name in bindings and bindings[name] is None:
+            return []
+        targets = bindings.get(name)
+        if not targets and is_input:
+            targets = (job.params.get("set_inputs") or {}).get(name)
+        if not targets:
+            return None
+        return [targets] if isinstance(targets, str) else list(targets)
+
+    def validate(self, job: Job, check_files: bool = True) -> list[str]:
+        problems = super().validate(job, check_files)
+        if job.task == "graph":
+            if not job.params.get("graph"):
+                return problems + ["task 'graph' needs params.graph"]
+        elif job.task not in self.templates:
+            return problems + [f"no ComfyUI template for task '{job.task}'"]
+        graph: dict[str, Any] | None = None
+        if check_files:
+            path = self._graph_path(job)
+            if not os.path.exists(path):
+                problems.append(f"workflow not found: {path}")
+            else:
+                try:
+                    graph = self._load_graph(path)
+                except (BackendError, OSError, ValueError) as error:
+                    problems.append(str(error))
+        bindings = self._bindings(job)
+
+        def check_targets(targets: list[str]) -> None:
+            for target in targets:
+                node_id, _, input_name = str(target).partition(".")
+                if graph is not None and (node_id not in graph or not input_name):
+                    problems.append(f"binding target '{target}' does not exist in the workflow")
+
+        for name in job.inputs:
+            targets = self._targets(job, bindings, name, is_input=True)
+            if targets is None:
+                problems.append(f"input '{name}' has no binding")
+            else:
+                check_targets(targets)
+        for name in self._bound_params(job):
+            targets = self._targets(job, bindings, name, is_input=False)
+            if targets is None:
+                problems.append(f"param '{name}' has no binding (prefix it with '_' to keep it as a note)")
+            else:
+                check_targets(targets)
+        check_targets(list((job.params.get("set") or {}).keys()))
+        return problems
+
     def _bind(self, job: Job, graph: dict[str, Any]) -> dict[str, Any]:
-        bindings: dict[str, Any] = {}
-        if job.task != "graph":
-            bindings = dict(self.templates[job.task].get("bind") or {})
+        bindings = self._bindings(job)
         applied: dict[str, Any] = {}
         for name, path in job.inputs.items():
-            targets = bindings.get(name) or job.params.get("set_inputs", {}).get(name)
-            if not targets:
+            targets = self._targets(job, bindings, name, is_input=True)
+            if targets is None:
                 raise BackendError(f"job {job.id}: input '{name}' has no binding")
+            if not targets:
+                continue
             uploaded = self._upload(path)
-            for target in [targets] if isinstance(targets, str) else targets:
+            for target in targets:
                 self._set(graph, target, uploaded)
             applied[name] = uploaded
-        for name, value in job.params.items():
-            if name.startswith("_") or name in RESERVED_PARAMS or name == "set_inputs":
-                continue
-            targets = bindings.get(name)
-            if not targets:
+        for name in self._bound_params(job):
+            targets = self._targets(job, bindings, name, is_input=False)
+            if targets is None:
                 raise BackendError(
                     f"job {job.id}: param '{name}' has no binding (prefix it with '_' to keep it as a note)"
                 )
-            for target in [targets] if isinstance(targets, str) else targets:
-                self._set(graph, target, value)
+            for target in targets:
+                self._set(graph, target, job.params[name])
         for target, value in (job.params.get("set") or {}).items():
             self._set(graph, target, value)
         return applied
 
-    def _wait(self, prompt_id: str) -> dict[str, Any]:
+    def _seed(self, job: Job, graph: dict[str, Any]) -> int | None:
+        if job.task == "graph":
+            return None
+        seed_target = (self.templates[job.task].get("bind") or {}).get("seed")
+        if isinstance(seed_target, list):
+            seed_target = seed_target[0] if seed_target else None
+        if not isinstance(seed_target, str):
+            return None
+        node_id, _, input_name = seed_target.partition(".")
+        value = graph.get(node_id, {}).get("inputs", {}).get(input_name)
+        return value if isinstance(value, int) else None
+
+    def _still_queued(self, prompt_id: str) -> bool | None:
+        """True/False when /queue answers, None when the host does not offer it."""
+        try:
+            queue = net.request_json("GET", self._url("/queue"), headers=self._headers())
+        except BackendError:
+            return None
+        if not isinstance(queue, dict):
+            return None
+        for key in ("queue_running", "queue_pending"):
+            for item in queue.get(key) or []:
+                if isinstance(item, list) and len(item) > 1 and str(item[1]) == prompt_id:
+                    return True
+        return False
+
+    def _history(self, prompt_id: str) -> dict[str, Any] | None:
+        history = net.request_json("GET", self._url(f"/history/{prompt_id}"), headers=self._headers())
+        entry = history.get(prompt_id) if isinstance(history, dict) else None
+        return entry if isinstance(entry, dict) else None
+
+    def _wait(self, prompt_id: str, resuming: bool = False) -> dict[str, Any]:
         deadline = time.monotonic() + self.timeout
         while True:
-            history = net.request_json("GET", self._url(f"/history/{prompt_id}"), headers=self._headers())
-            entry = history.get(prompt_id) if isinstance(history, dict) else None
+            entry = self._history(prompt_id)
+            if entry is None and resuming and self._still_queued(prompt_id) is False:
+                # It may have finished between the two calls; otherwise the server has forgotten it (restart).
+                entry = self._history(prompt_id)
+                if entry is None:
+                    raise RemoteJobFailed(f"ComfyUI no longer knows prompt {prompt_id} (server restarted?)")
             if entry:
                 status = entry.get("status") or {}
                 if status.get("status_str") == "error":
-                    raise BackendError(f"ComfyUI reported an error for {prompt_id}: {status.get('messages')}")
+                    raise RemoteJobFailed(f"ComfyUI reported an error for {prompt_id}: {status.get('messages')}")
                 if status.get("completed", True):
                     return entry
             if time.monotonic() > deadline:
                 raise BackendError(f"timed out waiting for {prompt_id}")
             time.sleep(self.poll_interval)
 
-    def run(self, job: Job, out_dir: str) -> Result:
+    def run(
+        self,
+        job: Job,
+        out_dir: str,
+        *,
+        resume: dict[str, Any] | None = None,
+        checkpoint: Callable[[dict[str, Any]], None] | None = None,
+    ) -> Result:
         started = time.monotonic()
-        graph = copy.deepcopy(self._load_graph(self._graph_path(job)))
-        self._bind(job, graph)
-        submitted = net.request_json(
-            "POST",
-            self._url("/prompt"),
-            headers=self._headers(),
-            body={"prompt": graph, "client_id": uuid.uuid4().hex},
-        )
-        if submitted.get("node_errors"):
-            raise BackendError(f"workflow rejected: {submitted['node_errors']}")
-        prompt_id = submitted.get("prompt_id")
-        if not prompt_id:
-            raise BackendError(f"no prompt_id in response: {submitted}")
-        entry = self._wait(str(prompt_id))
+        if resume:
+            prompt_id = str(resume["prompt_id"])
+            seed = resume.get("seed")
+        else:
+            graph = copy.deepcopy(self._load_graph(self._graph_path(job)))
+            self._bind(job, graph)
+            seed = self._seed(job, graph)
+            submitted = net.request_json(
+                "POST",
+                self._url("/prompt"),
+                headers=self._headers(),
+                body={"prompt": graph, "client_id": uuid.uuid4().hex},
+            )
+            if submitted.get("node_errors"):
+                raise BackendError(f"workflow rejected: {submitted['node_errors']}")
+            if not submitted.get("prompt_id"):
+                raise BackendError(f"no prompt_id in response: {submitted}")
+            prompt_id = str(submitted["prompt_id"])
+            if checkpoint:
+                checkpoint({"prompt_id": prompt_id, "seed": seed})
+        entry = self._wait(prompt_id, resuming=bool(resume))
 
         wanted = None
         if job.task != "graph":
@@ -209,25 +318,14 @@ class ComfyUIBackend(Backend):
                     target = os.path.join(out_dir, f"{node_id}_{os.path.basename(str(item['filename']))}")
                     files.append(net.download(self._url("/view", query), target, headers=self._headers()))
         if not files:
-            raise BackendError(f"{prompt_id} finished without downloadable outputs")
-
-        seed = None
-        seed_target = None
-        if job.task != "graph":
-            seed_target = (self.templates[job.task].get("bind") or {}).get("seed")
-        if isinstance(seed_target, list):
-            seed_target = seed_target[0] if seed_target else None
-        if isinstance(seed_target, str):
-            node_id, _, input_name = seed_target.partition(".")
-            value = graph.get(node_id, {}).get("inputs", {}).get(input_name)
-            seed = value if isinstance(value, int) else None
+            raise RemoteJobFailed(f"{prompt_id} finished without downloadable outputs")
 
         elapsed = time.monotonic() - started
         rate = self._price_per_second()
         return Result(
             files=files,
-            seed=seed,
-            request_id=str(prompt_id),
+            seed=seed if isinstance(seed, int) else None,
+            request_id=prompt_id,
             cost_usd=round(elapsed * rate, 4) if rate > 0 else 0.0,
             elapsed_s=round(elapsed, 2),
             endpoint=f"{self.base_url}{self.prefix}",

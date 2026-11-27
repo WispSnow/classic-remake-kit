@@ -1,5 +1,5 @@
 {
-  "_comment": "Copy into the workbench as genai.json. Node ids in 'bind' are placeholders: open your API-format workflow and use its real node ids. Secrets never go in this file: headers_env / key_env name environment variables.",
+  "_comment": "Copy into the workbench as genai.json. Node ids in 'bind' are placeholders: open your API-format workflow and use its real node ids. A binding of null means this backend accepts the param and ignores it. Secrets never go in this file: headers_env / key_env name environment variables.",
   "default_backend": "local",
   "budget_usd": 20,
   "backends": {
@@ -27,7 +27,9 @@
             "k1": "32.image",
             "k1_frame": "33.frame_idx",
             "k2": "34.image",
-            "k2_frame": "35.frame_idx"
+            "k2_frame": "35.frame_idx",
+            "duration": null,
+            "resolution": null
           },
           "outputs": ["40"],
           "provides": ["i2v_first_frame", "i2v_first_last", "i2v_mid_keyframes", "motion_context"],

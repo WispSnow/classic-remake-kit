@@ -7,6 +7,8 @@ import io
 import json
 import os
 import re
+import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -18,6 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(ROOT, "plugins", "classic-remake", "skills", "genai-backend", "scripts"))
 
 from genai import Job, load_config, load_jobs, make_backend, run_jobs  # noqa: E402
+from genai import net  # noqa: E402
 from genai.cli import main as cli_main  # noqa: E402
 from genai.mock import MockBackend, write_png  # noqa: E402
 
@@ -74,6 +77,7 @@ class QuietHandler(BaseHTTPRequestHandler):
 class FakeComfy(QuietHandler):
     def do_POST(self) -> None:
         state = self.server.state  # type: ignore[attr-defined]
+        state.setdefault("keys", []).append(self.headers.get("X-API-Key"))
         data = self.body()
         if self.path == "/upload/image":
             name = re.search(rb'filename="([^"]+)"', data).group(1).decode()
@@ -89,8 +93,15 @@ class FakeComfy(QuietHandler):
     def do_GET(self) -> None:
         state = self.server.state  # type: ignore[attr-defined]
         parsed = urllib.parse.urlparse(self.path)
+        state.setdefault("keys", []).append(self.headers.get("X-API-Key"))
+        if parsed.path == "/queue":
+            self.send_json({"queue_running": [], "queue_pending": []})
+            return
         if parsed.path.startswith("/history/"):
             prompt_id = parsed.path.rsplit("/", 1)[1]
+            if state.get("forget"):
+                self.send_json({})
+                return
             state["history_polls"] += 1
             if state["history_polls"] % 2 == 1:
                 self.send_json({})  # first poll: still running
@@ -113,11 +124,29 @@ class FakeComfy(QuietHandler):
         elif parsed.path == "/view":
             query = urllib.parse.parse_qs(parsed.query)
             state["calls"].append(("view", query["filename"][0]))
+            if state.pop("fail_view_once", False):
+                self.send_json({"error": "storage hiccup"}, 503)
+                return
+            if state.get("redirect_view_to"):
+                self.send_response(302)
+                self.send_header("Location", state["redirect_view_to"] + "/signed/" + query["filename"][0])
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             self.send_bytes(b"OUT:" + query["filename"][0].encode())
         elif parsed.path == "/system_stats":
             self.send_json({"devices": [{"name": "fake-gpu"}]})
         else:
             self.send_json({"error": "not found"}, 404)
+
+
+class FakeStorage(QuietHandler):
+    """A different origin (another port) that records which headers reach it."""
+
+    def do_GET(self) -> None:
+        state = self.server.state  # type: ignore[attr-defined]
+        state["calls"].append(("storage", self.path, dict(self.headers)))
+        self.send_bytes(b"SIGNED")
 
 
 class FakeFal(QuietHandler):
@@ -126,10 +155,11 @@ class FakeFal(QuietHandler):
         payload = json.loads(self.body())
         state["calls"].append(("submit", self.path, self.headers.get("Authorization"), payload))
         base = f"http://{self.headers['Host']}"
+        status_base = state.get("status_base", base)
         self.send_json(
             {
                 "request_id": "r1",
-                "status_url": f"{base}/requests/r1/status",
+                "status_url": f"{status_base}/requests/r1/status",
                 "response_url": f"{base}/requests/r1",
                 "cancel_url": f"{base}/requests/r1/cancel",
             }
@@ -178,7 +208,7 @@ class ComfyUITests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def backend(self, url: str):
+    def backend(self, url: str, **extra: object):
         config_path = os.path.join(self.dir, "genai.json")
         with open(config_path, "w", encoding="utf-8") as handle:
             json.dump(
@@ -188,6 +218,7 @@ class ComfyUITests(unittest.TestCase):
                             "type": "comfyui",
                             "base_url": url,
                             "poll_interval_s": 0.01,
+                            **extra,
                             "templates": {
                                 "image_edit": {
                                     "graph": "edit_api.json",
@@ -256,12 +287,97 @@ class ComfyUITests(unittest.TestCase):
             moved = run_jobs([self.job()], make_backend(config, "rented"), out, echo=silent)
             self.assertEqual(moved.outcomes[0].status, "cached", "same workflow on another box is the same recipe")
 
-    def test_unbound_param_fails_loudly(self) -> None:
+    def test_unbound_param_is_caught_before_submission(self) -> None:
         with FakeServer(FakeComfy) as server:
             backend = make_backend(self.backend(server.url), "local")
             summary = run_jobs([self.job(steps=8)], backend, os.path.join(self.dir, "runs"), echo=silent)
-            self.assertEqual(summary.outcomes[0].status, "failed")
+            self.assertEqual(summary.outcomes[0].status, "invalid")
             self.assertIn("param 'steps' has no binding", summary.outcomes[0].detail)
+            self.assertEqual(server.state["calls"], [], "nothing may be uploaded or submitted")
+
+    def test_null_binding_accepts_and_ignores_a_param(self) -> None:
+        with FakeServer(FakeComfy) as server:
+            config = self.backend(server.url)
+            config["backends"]["local"]["templates"]["image_edit"]["bind"]["resolution"] = None
+            backend = make_backend(config, "local")
+            summary = run_jobs([self.job(resolution="768P")], backend, os.path.join(self.dir, "runs"), echo=silent)
+            self.assertEqual(summary.outcomes[0].status, "done")
+            prompt = [call[1] for call in server.state["calls"] if call[0] == "prompt"][0]
+            self.assertNotIn("768P", json.dumps(prompt))
+
+    def test_one_broken_job_does_not_stop_the_batch(self) -> None:
+        with FakeServer(FakeComfy) as server:
+            backend = make_backend(self.backend(server.url), "local")
+            broken = Job(id="graph/a", task="graph", params={"set": {"3.seed": 1}})
+            missing_node = Job(
+                id="graph/b", task="graph", params={"graph": "edit_api.json", "set": {"99.seed": 1}}, base_dir=self.dir
+            )
+            summary = run_jobs([broken, missing_node, self.job()], backend, os.path.join(self.dir, "runs"), echo=silent)
+            self.assertEqual([o.status for o in summary.outcomes], ["invalid", "invalid", "done"])
+            self.assertIn("needs params.graph", summary.outcomes[0].detail)
+            self.assertIn("'99.seed' does not exist", summary.outcomes[1].detail)
+
+    def test_api_key_never_follows_a_redirect_to_another_origin(self) -> None:
+        os.environ["COMFY_TEST_KEY"] = "hostkey"
+        self.addCleanup(os.environ.pop, "COMFY_TEST_KEY", None)
+        with FakeServer(FakeStorage) as storage, FakeServer(FakeComfy) as server:
+            server.state["redirect_view_to"] = storage.url
+            backend = make_backend(self.backend(server.url, headers_env={"X-API-Key": "COMFY_TEST_KEY"}), "local")
+            summary = run_jobs([self.job()], backend, os.path.join(self.dir, "runs"), echo=silent)
+            self.assertEqual(summary.outcomes[0].status, "done", summary.outcomes[0].detail)
+            self.assertIn("hostkey", server.state["keys"], "the ComfyUI host itself gets the key")
+            reached = [call[2] for call in storage.state["calls"]]
+            self.assertEqual(len(reached), 1)
+            self.assertNotIn("hostkey", json.dumps(reached), "the storage host must not get the key")
+
+    def test_same_origin_redirect_keeps_headers(self) -> None:
+        class Bounce(QuietHandler):
+            def do_GET(self) -> None:
+                if self.path == "/start":
+                    self.send_response(302)
+                    self.send_header("Location", "/landed")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                else:
+                    self.server.state["calls"].append(self.headers.get("X-API-Key"))  # type: ignore[attr-defined]
+                    self.send_bytes(b"ok")
+
+        with FakeServer(Bounce) as server:
+            self.assertEqual(net.request_bytes(server.url + "/start", headers={"X-API-Key": "k"}), b"ok")
+            self.assertEqual(server.state["calls"], ["k"])
+        self.assertFalse(net.same_origin("http://127.0.0.1:1/a", "http://127.0.0.1:2/a"))
+        self.assertTrue(net.same_origin("https://Example.org/a", "https://example.org:443/b"))
+
+    def test_download_failure_resumes_without_resubmitting(self) -> None:
+        with FakeServer(FakeComfy) as server:
+            backend = make_backend(self.backend(server.url), "local")
+            out = os.path.join(self.dir, "runs")
+            server.state["fail_view_once"] = True
+            first = run_jobs([self.job()], backend, out, echo=silent)
+            self.assertEqual(first.outcomes[0].status, "failed")
+            self.assertIn("accepted request kept", first.outcomes[0].detail)
+            second = run_jobs([self.job()], backend, out, echo=silent)
+            self.assertEqual((second.outcomes[0].status, second.outcomes[0].detail), ("done", "resumed"))
+            self.assertEqual(sum(1 for c in server.state["calls"] if c[0] == "prompt"), 1, "paid work is collected, not redone")
+            self.assertFalse(os.path.exists(os.path.join(out, "_state", "portrait", "P_01", "still.pending.json")))
+            with open(os.path.join(out, "portrait", "P_01", "still", "sidecar.json"), encoding="utf-8") as handle:
+                self.assertEqual(json.load(handle)["seed"], 42)
+
+    def test_forgotten_prompt_is_resubmitted_next_time(self) -> None:
+        with FakeServer(FakeComfy) as server:
+            backend = make_backend(self.backend(server.url), "local")
+            out = os.path.join(self.dir, "runs")
+            server.state["fail_view_once"] = True
+            run_jobs([self.job()], backend, out, echo=silent)
+            server.state["forget"] = True  # the box restarted: no history, empty queue
+            gone = run_jobs([self.job()], backend, out, echo=silent)
+            self.assertEqual(gone.outcomes[0].status, "failed")
+            self.assertIn("no longer knows", gone.outcomes[0].detail)
+            self.assertFalse(os.path.exists(os.path.join(out, "_state", "portrait", "P_01", "still.pending.json")))
+            server.state["forget"] = False
+            again = run_jobs([self.job()], backend, out, echo=silent)
+            self.assertEqual((again.outcomes[0].status, again.outcomes[0].detail), ("done", ""))
+            self.assertEqual(sum(1 for c in server.state["calls"] if c[0] == "prompt"), 2)
 
     def test_ui_format_workflow_is_rejected(self) -> None:
         with open(os.path.join(self.dir, "edit_api.json"), "w", encoding="utf-8") as handle:
@@ -358,13 +474,29 @@ class FalTests(unittest.TestCase):
             )
             self.assertAlmostEqual(backend.estimate_cost(good), 0.3)
             short = Job(id="idle/b", task="i2v", inputs={"first": self.image}, params={"prompt": "x", "duration": 3})
-            summary = run_jobs([good, short], backend, os.path.join(self.dir, "runs"), echo=silent)
-            self.assertEqual([o.status for o in summary.outcomes], ["done", "failed"])
+            no_last = Job(
+                id="idle/c", task="i2v", inputs={"first": self.image}, params={"prompt": "x"}, requires=["i2v_first_last"]
+            )
+            summary = run_jobs([good, short, no_last], backend, os.path.join(self.dir, "runs"), echo=silent)
+            self.assertEqual([o.status for o in summary.outcomes], ["done", "invalid", "invalid"])
+            self.assertIn("duration must be", summary.outcomes[1].detail)
+            self.assertIn("no input 'last'", summary.outcomes[2].detail)
+            self.assertEqual(len([c for c in server.state["calls"] if c[0] == "submit"]), 1)
             payload = [c for c in server.state["calls"] if c[0] == "submit"][0][3]
             self.assertIn("image_url", payload)
             self.assertIn("end_image_url", payload)
             self.assertEqual(payload["prompt_expansion_mode"], "disabled")
             self.assertTrue(os.path.exists(os.path.join(self.dir, "runs", "idle", "a", "out_00.mp4")))
+
+    def test_key_is_not_sent_to_a_status_url_on_another_origin(self) -> None:
+        with FakeServer(FakeStorage) as elsewhere, FakeServer(FakeFal) as server:
+            server.state["status_base"] = elsewhere.url
+            backend = self.backend(server.url)
+            job = Job(id="still/c", task="image_edit", inputs={"image": self.image}, params={"prompt": "x", "_megapixels": 1.0})
+            summary = run_jobs([job], backend, os.path.join(self.dir, "runs"), echo=silent)
+            self.assertEqual(summary.outcomes[0].status, "failed")
+            self.assertIn("refusing to send the API key", summary.outcomes[0].detail)
+            self.assertEqual(elsewhere.state["calls"], [])
 
     def test_missing_capability_is_skipped_with_a_degradation_hint(self) -> None:
         backend = self.backend("http://127.0.0.1:9")
@@ -401,6 +533,90 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(real.count("over-budget"), 3)
         self.assertAlmostEqual(real.spent_usd, 2.0)
 
+    def test_unknown_cost_is_not_run_under_a_budget(self) -> None:
+        class Unpriced(MockBackend):
+            def estimate_cost(self, job: Job) -> float | None:
+                return None
+
+        jobs = [Job(id="a", task="image_edit")]
+        capped = run_jobs(jobs, Unpriced(), os.path.join(self.dir, "capped"), budget_usd=0.0, echo=silent)
+        self.assertEqual(capped.outcomes[0].status, "unknown-cost")
+        free = run_jobs(jobs, Unpriced(), os.path.join(self.dir, "free"), echo=silent)
+        self.assertEqual(free.outcomes[0].status, "done")
+
+    def test_accepted_then_failed_request_counts_against_the_budget(self) -> None:
+        backend = MockBackend({"cost_per_job_usd": 1.0, "fail_after_submit_ids": ["b"]})
+        jobs = [Job(id=name, task="image_edit") for name in ("a", "b", "c")]
+        summary = run_jobs(jobs, backend, os.path.join(self.dir, "runs"), budget_usd=2.5, echo=silent)
+        self.assertEqual([o.status for o in summary.outcomes], ["done", "failed", "over-budget"])
+        self.assertAlmostEqual(summary.spent_usd, 2.0)
+
+    def test_resume_collects_instead_of_paying_again(self) -> None:
+        backend = MockBackend({"cost_per_job_usd": 1.0, "fail_after_submit_ids": ["b"]})
+        jobs = [Job(id=name, task="image_edit") for name in ("a", "b")]
+        out = os.path.join(self.dir, "runs")
+        run_jobs(jobs, backend, out, echo=silent)
+        second = run_jobs(jobs, backend, out, budget_usd=0.0, echo=silent)
+        self.assertEqual([o.status for o in second.outcomes], ["cached", "done"])
+        self.assertEqual(second.outcomes[1].detail, "resumed")
+        self.assertAlmostEqual(second.spent_usd, 0.0)
+        self.assertEqual(backend.submitted, ["a", "b"])
+
+    def test_provider_failure_or_changed_recipe_resubmits(self) -> None:
+        out = os.path.join(self.dir, "runs")
+        remote = MockBackend({"remote_fail_ids": ["a"]})
+        run_jobs([Job(id="a", task="image_edit")], remote, out, echo=silent)
+        self.assertFalse(os.path.exists(os.path.join(out, "_state", "a.pending.json")))
+        flaky = MockBackend({"fail_after_submit_ids": ["b"]})
+        run_jobs([Job(id="b", task="image_edit", params={"seed": 1})], flaky, out, echo=silent)
+        self.assertTrue(os.path.exists(os.path.join(out, "_state", "b.pending.json")))
+        fresh = MockBackend()
+        summary = run_jobs([Job(id="b", task="image_edit", params={"seed": 2})], fresh, out, echo=silent)
+        self.assertEqual((summary.outcomes[0].status, summary.outcomes[0].detail), ("done", ""))
+        self.assertEqual(fresh.submitted, ["b"], "a pending request for another recipe is not reused")
+
+    def test_failed_rerun_keeps_the_previous_result(self) -> None:
+        out = os.path.join(self.dir, "runs")
+        run_jobs([Job(id="hero", task="image_edit", params={"seed": 1})], MockBackend(), out, echo=silent)
+        failing = MockBackend({"fail_ids": ["hero"]})
+        summary = run_jobs([Job(id="hero", task="image_edit", params={"seed": 2})], failing, out, echo=silent)
+        self.assertEqual(summary.outcomes[0].status, "failed")
+        self.assertTrue(os.path.exists(os.path.join(out, "hero", "sidecar.json")))
+        self.assertFalse(os.path.exists(os.path.join(out, "_superseded")))
+
+    def test_job_ids_that_clash_on_disk_are_rejected(self) -> None:
+        path = os.path.join(self.dir, "jobs.json")
+        for ids in (["P 01", "P_01"], ["hero", "hero/idle"], ["Hero", "hero"]):
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump({"jobs": [{"id": job_id, "task": "x"} for job_id in ids]}, handle)
+            with self.assertRaisesRegex(ValueError, "clash on disk"):
+                load_jobs(path)
+        with self.assertRaisesRegex(ValueError, "clash on disk"):
+            run_jobs([Job(id="a", task="x"), Job(id="a/b", task="x")], MockBackend(), self.dir, echo=silent)
+        # A job named like an attempt folder no longer collides with its neighbour.
+        out = os.path.join(self.dir, "runs")
+        jobs = [Job(id="x.partial", task="image_edit"), Job(id="x", task="image_edit")]
+        summary = run_jobs(jobs, MockBackend(), out, echo=silent)
+        self.assertEqual([o.status for o in summary.outcomes], ["done", "done"])
+        self.assertTrue(os.path.exists(os.path.join(out, "x.partial", "sidecar.json")))
+
+    def test_second_run_on_the_same_folder_is_refused(self) -> None:
+        out = os.path.join(self.dir, "runs")
+        lock = os.path.join(out, "_state", "run.lock")
+        os.makedirs(os.path.dirname(lock))
+        with open(lock, "w", encoding="utf-8") as handle:
+            json.dump({"pid": os.getpid(), "host": socket.gethostname()}, handle)
+        with self.assertRaisesRegex(ValueError, "another run is using"):
+            run_jobs([Job(id="a", task="image_edit")], MockBackend(), out, echo=silent)
+        if os.name != "nt":
+            finished = subprocess.Popen([sys.executable, "-c", "pass"])
+            finished.wait()
+            with open(lock, "w", encoding="utf-8") as handle:
+                json.dump({"pid": finished.pid, "host": socket.gethostname()}, handle)
+            summary = run_jobs([Job(id="a", task="image_edit")], MockBackend(), out, echo=silent)
+            self.assertEqual(summary.outcomes[0].status, "done", "a lock left by a dead process is taken over")
+            self.assertFalse(os.path.exists(lock))
+
     def test_failure_does_not_stop_the_batch(self) -> None:
         backend = MockBackend({"fail_ids": ["b"]})
         jobs = [Job(id=name, task="image_edit") for name in ("a", "b", "c")]
@@ -419,6 +635,14 @@ class RunnerTests(unittest.TestCase):
             json.dump([{"id": "a", "task": "x", "requires": ["telepathy"]}], handle)
         with self.assertRaisesRegex(ValueError, "unknown capabilities"):
             load_jobs(path)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"job": [{"id": "a", "task": "x"}]}, handle)
+        with self.assertRaisesRegex(ValueError, "unknown top-level keys"):
+            load_jobs(path)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"jobs": [{"id": "a", "task": "x", "parmas": {"seed": 1}}]}, handle)
+        with self.assertRaisesRegex(ValueError, "unknown fields"):
+            load_jobs(path)
 
     def test_example_config_and_jobs_load(self) -> None:
         templates = os.path.join(ROOT, "plugins", "classic-remake", "skills", "genai-backend", "templates")
@@ -435,6 +659,8 @@ class RunnerTests(unittest.TestCase):
         lines = {line.split(":")[0]: line for line in buffer.getvalue().splitlines() if line.startswith(("portrait/", "fx/"))}
         self.assertNotIn("fal", lines["fx/fire-1/clip/s7001"], "fal cannot pin mid keyframes")
         self.assertIn("fal", lines["portrait/P-01/idle/s9101"])
+        self.assertIn("local", lines["portrait/P-01/idle/s9101"], "the example job must run on the example local template")
+        self.assertNotIn("✗", buffer.getvalue())
 
 
 if __name__ == "__main__":

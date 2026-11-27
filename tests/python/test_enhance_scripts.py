@@ -150,10 +150,33 @@ class WorkbenchInitTests(unittest.TestCase):
                 code = workbench_init.main([os.path.join(tmp, "work"), "--name", "w"])
             self.assertEqual(code, 1)
             self.assertIn("not git-ignored", err.getvalue())
+            self.assertFalse(os.path.exists(os.path.join(tmp, "work")), "nothing is created before the check passes")
+            # Ignoring only part of the workbench is not enough.
+            with open(os.path.join(tmp, ".gitignore"), "w", encoding="utf-8") as handle:
+                handle.write("work/plan.md\n")
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                self.assertEqual(workbench_init.main([os.path.join(tmp, "work"), "--name", "w"]), 1)
+            self.assertIn("runs/", err.getvalue())
+            self.assertNotIn("plan.md", err.getvalue())
             with open(os.path.join(tmp, ".gitignore"), "w", encoding="utf-8") as handle:
                 handle.write("work/\n")
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(workbench_init.main([os.path.join(tmp, "work"), "--name", "w"]), 0)
+            self.assertTrue(os.path.isdir(os.path.join(tmp, "work", "runs")))
+
+    def test_scaffolded_project_ignores_the_workbench_folder(self) -> None:
+        if not shutil.which("git"):
+            self.skipTest("git not installed")
+        template = os.path.join(
+            ROOT, "plugins", "classic-remake", "skills", "remake-bootstrap", "templates", "project", ".gitignore"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            shutil.copyfile(template, os.path.join(tmp, ".gitignore"))
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = workbench_init.main([os.path.join(tmp, "tmp", "portrait-hd"), "--name", "portrait-hd"])
+            self.assertEqual(code, 0, "the documented workbench location must be ignored by the scaffold")
 
 
 if __name__ == "__main__":

@@ -2,6 +2,10 @@
 
 It copies the first input file, or writes a small solid PNG whose colour is
 derived from the job hash, so review tooling has something to show.
+
+Rehearsal switches (config): `fail_ids` fail before submission,
+`fail_after_submit_ids` fail after the "provider" accepted the request (the next
+run resumes it), `remote_fail_ids` are reported failed by the "provider".
 """
 
 from __future__ import annotations
@@ -12,9 +16,9 @@ import shutil
 import struct
 import time
 import zlib
-from typing import Any
+from typing import Any, Callable
 
-from .base import CAPABILITIES, Backend, BackendError, Job, Result
+from .base import CAPABILITIES, Backend, BackendError, Job, RemoteJobFailed, Result
 
 
 def write_png(path: str, width: int, height: int, rgb: tuple[int, int, int]) -> str:
@@ -39,6 +43,10 @@ def write_png(path: str, width: int, height: int, rgb: tuple[int, int, int]) -> 
 class MockBackend(Backend):
     name = "mock"
 
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
+        super().__init__(config)
+        self.submitted: list[str] = []  # job ids in submission order (tests and rehearsals read it)
+
     def default_capabilities(self) -> frozenset[str]:
         return frozenset(CAPABILITIES)
 
@@ -48,9 +56,24 @@ class MockBackend(Backend):
     def identity(self, job: Job) -> dict[str, Any]:
         return {"backend": self.name}
 
-    def run(self, job: Job, out_dir: str) -> Result:
+    def run(
+        self,
+        job: Job,
+        out_dir: str,
+        *,
+        resume: dict[str, Any] | None = None,
+        checkpoint: Callable[[dict[str, Any]], None] | None = None,
+    ) -> Result:
         if job.id in set(self.config.get("fail_ids") or []):
             raise BackendError(f"mock failure for {job.id}")
+        if resume is None:
+            self.submitted.append(job.id)
+            if checkpoint:
+                checkpoint({"request_id": f"mock-{job.id}"})
+            if job.id in set(self.config.get("remote_fail_ids") or []):
+                raise RemoteJobFailed(f"mock provider failed {job.id}")
+            if job.id in set(self.config.get("fail_after_submit_ids") or []):
+                raise BackendError(f"mock download failure for {job.id}")
         os.makedirs(out_dir, exist_ok=True)
         started = time.monotonic()
         source = next(iter(job.inputs.values()), None)

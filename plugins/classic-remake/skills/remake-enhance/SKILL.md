@@ -111,14 +111,15 @@ Proposal → Pilot → Decide → Batch → Screen → Review → Import → Int
 | E0 评估模板 | [`templates/enhancement-proposal.md`](templates/enhancement-proposal.md) |
 | 增强素材清单示例 | [`templates/hd-manifest.example.json`](templates/hd-manifest.example.json) |
 
-脚本（在本 skill 目录下运行，只依赖 Python 3 标准库、Node 和 ffmpeg）：
+脚本只依赖 Python 3 标准库、Node 和 ffmpeg。`<base>` 是本 skill 的目录（加载时显示的 Base directory）；
+命令在项目根目录或工作台目录里运行，不要切到插件目录，否则 `tmp/` 之类的相对路径会建到插件里：
 
 | 命令 | 用途 |
 | --- | --- |
-| `python3 scripts/workbench_init.py <dir> --name <effect>` | 建一个 git 忽略的工作台：`tools/`、`runs/`、`review/`、`export/`、`archive/`、`plan.md`、`picks.json` |
-| `python3 scripts/review_page.py --picks <picks.json> --out <review/index.html>` | 原版与候选并排的审阅页（图或视频，循环连播两遍，键盘切换，选择可导出 JSON） |
-| `python3 scripts/loop_check.py <video> [--wrap-window 12] [--ratio 0.35]` | 循环接缝停顿、单帧闪烁、重复帧的提醒；只提醒，由人决定 |
-| `node scripts/generate-from-manifest.example.mjs --manifest <hd-manifest.json> --root <project dir> --out <file.generated.ts>` | 生成器示例：原版 sha256 变了、交付件缺失或哈希不符、有没被引用的多余文件就拒绝 |
+| `python3 <base>/scripts/workbench_init.py <dir> --name <effect>` | 建一个 git 忽略的工作台：`tools/`、`runs/`、`review/`、`export/`、`archive/`、`plan.md`、`picks.json` |
+| `python3 <base>/scripts/review_page.py --picks <picks.json> --out <review/index.html>` | 原版与候选并排的审阅页（图或视频，循环连播两遍，键盘切换，选择可导出 JSON） |
+| `python3 <base>/scripts/loop_check.py <video> [--wrap-window 12] [--ratio 0.35]` | 循环接缝停顿、单帧闪烁、重复帧的提醒；只提醒，由人决定 |
+| `node <base>/scripts/generate-from-manifest.example.mjs --manifest <hd-manifest.json> --root <project dir> --out <file.generated.ts>` | 生成器示例：原版 sha256 变了、交付件缺失或哈希不符、有没被引用的多余文件、时间字段非法就拒绝；不复制文件、不检查媒体，复制进项目后补齐 |
 
 ## 9. 完成一项增强前
 

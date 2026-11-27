@@ -4,6 +4,9 @@ reverse/work/
 reverse/extracted/
 reverse/renders/
 
+# 生成工作台（第二轮：原始输出、审阅页、付费结果）与本机临时文件，见 remake-enhance 的 workbench.md
+tmp/
+
 # 构建与测试产物
 node_modules/
 dist/

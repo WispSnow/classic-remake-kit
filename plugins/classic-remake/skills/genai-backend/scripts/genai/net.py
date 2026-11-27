@@ -6,6 +6,7 @@ import json
 import mimetypes
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from typing import Any
@@ -14,15 +15,49 @@ from .base import BackendError
 
 DEFAULT_TIMEOUT = 120.0
 USER_AGENT = "classic-remake-genai/0.1"
+# Headers that may follow a redirect to another origin; everything else (API keys, tokens, cookies) is dropped.
+CROSS_ORIGIN_SAFE_HEADERS = {"user-agent", "accept"}
+
+
+def origin(url: str) -> tuple[str, str, int | None]:
+    parts = urllib.parse.urlsplit(url)
+    scheme = parts.scheme.lower()
+    port = parts.port or {"http": 80, "https": 443}.get(scheme)
+    return scheme, (parts.hostname or "").lower(), port
+
+
+def same_origin(first: str, second: str) -> bool:
+    return origin(first) == origin(second)
+
+
+class CredentialSafeRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow redirects, but never carry credentials to another origin.
+
+    urllib's default handler copies every request header to the redirect target, so a ComfyUI host that
+    answers /view with a 302 to signed storage would otherwise receive the host's API key.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and not same_origin(req.full_url, newurl):
+            for name in list(new.headers):
+                if name.lower() not in CROSS_ORIGIN_SAFE_HEADERS:
+                    new.remove_header(name)
+        return new
+
+
+_OPENER = urllib.request.build_opener(CredentialSafeRedirect)
 
 
 def _open(request: urllib.request.Request, timeout: float) -> bytes:
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _OPENER.open(request, timeout=timeout) as response:
             return response.read()
     except urllib.error.HTTPError as error:
         body = error.read()[:2000].decode("utf-8", "replace")
-        raise BackendError(f"HTTP {error.code} from {request.full_url}: {body}") from error
+        failure = BackendError(f"HTTP {error.code} from {request.full_url}: {body}")
+        failure.http_status = error.code
+        raise failure from error
     except urllib.error.URLError as error:
         raise BackendError(f"cannot reach {request.full_url}: {error.reason}") from error
 

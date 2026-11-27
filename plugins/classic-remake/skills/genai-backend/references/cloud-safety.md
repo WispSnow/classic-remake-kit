@@ -27,11 +27,15 @@
 - 旁注由 `runner.py` 写出，会把键名像 key／token／secret／authorization／password 的字段替换成 `<redacted>`；
   但别把密钥放进提示词或备注里。
 - 结果文件的 CDN 或签名链接不带鉴权头下载。Comfy Cloud 的 `/api/view` 302 到签名链接时，也不要带着 key 跟随。
+  `run_jobs.py` 跟随重定向时，只要目标换了源（协议、主机或端口不同），就去掉除 `User-Agent`、`Accept` 以外的
+  全部请求头；fal 返回的状态和结果地址不在 `queue_url` 的源上，直接拒绝。自己写适配器时保持这两条。
 - 租用 GPU 用 SSH 隧道，不把 ComfyUI 开在公网端口上。
 
 ## 4. 预算
 
 - 每次全量前 `--dry-run`，看任务数和估价；配置里设 `budget_usd`，命令行可用 `--budget-usd` 覆盖。
+- 设了预算时，估不出价格的任务不会运行（`unknown-cost`）：给模型补上价格，或给 ComfyUI 模板补 `expected_s`。
+- 已被提供方接受的请求即使随后失败也计入本次花费；下次运行续取这一单，不重复付费。
 - 价格写在配置里并标 `verified` 日期；超过一个月或换了模型就重查。
 - 按次计费的批量最容易超支：先跑 `--only` 选出的小样，确认参数后再放开。
 - 租用 GPU 跑完就停机；持久卷单独计费，项目结束要清理。

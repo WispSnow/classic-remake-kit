@@ -6,13 +6,19 @@
 //
 // Checks (all problems are reported together; exit 1 if any):
 // 1. relative Markdown links point at files that exist (anchors are not checked);
-// 2. no Markdown link points into a git-ignored scratch folder (it would break on a clean checkout / CI);
+// 2. no Markdown link points into a git-ignored path (it would break on a clean checkout / CI). Inside a git
+//    repository this asks `git check-ignore`; the --scratch folders are always treated as ignored;
 // 3. the decision log: `### REMAKE-NNN：标题` headings, unique ids, the six fields
 //    (状态／日期／规则集／证据／决定／影响) with allowed values, superseded targets that exist;
-// 4. every REMAKE-NNN mentioned in any Markdown file exists in the decision log;
+// 4. every REMAKE-NNN mentioned in any Markdown file, inline code included, exists in the decision log
+//    (fenced code blocks and HTML comments are examples and are skipped);
 // 5. the status column of planning/STATUS.md tables uses only the allowed values.
-// It also reports how many [TBD] markers remain under design/ (information, not an error).
+// It also reports how many [TBD] / [TBD：说明] markers remain under design/ (information, not an error);
+// a marker inside inline code is treated as talking about the marker (e.g. a legend) and is not counted.
+// Inside a git repository the Markdown files are the tracked ones plus new files that are not ignored,
+// so the result matches what a clean checkout will see. Line endings may be LF or CRLF.
 
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -24,6 +30,23 @@ const RULESETS = new Set(["stableRemake", "legacyStrict", "两者"]);
 const SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", "coverage", "test-results", "playwright-report"]);
 const ENTRY = /^### (REMAKE-\d{3,})：(.+)$/;
 const ID = /REMAKE-\d{3,}/g;
+const TBD = /\[TBD(?:[：:][^\]\n]*)?\]/g;
+
+const read = (file) => readFileSync(file, "utf8").replace(/\r\n?/g, "\n");
+const inScratch = (relative, scratchDirs) => scratchDirs.some((s) => relative === s || relative.startsWith(s + path.sep));
+
+function git(root, args, input) {
+  const result = spawnSync("git", ["-C", root, ...args], { input, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  return result.error ? { status: null, stdout: "" } : result;
+}
+
+/** Paths (relative to root) that git ignores; null when root is not inside a git work tree. */
+function gitIgnored(root, relativePaths) {
+  if (!relativePaths.length) return new Set();
+  const result = git(root, ["check-ignore", "--stdin", "-z"], relativePaths.join("\0") + "\0");
+  if (result.status !== 0 && result.status !== 1) return null;
+  return new Set(result.stdout.split("\0").filter(Boolean).map((p) => path.normalize(p)));
+}
 
 function parseArgs(argv) {
   const args = {
@@ -46,19 +69,27 @@ function parseArgs(argv) {
 }
 
 const stripComments = (text) => text.replace(/<!--[\s\S]*?-->/g, (match) => match.replace(/[^\n]/g, " "));
-const stripCode = (text) =>
-  stripComments(text)
-    .replace(/^(```|~~~)[\s\S]*?^\1/gm, (match) => match.replace(/[^\n]/g, " "))
-    .replace(/`[^`\n]*`/g, (match) => " ".repeat(match.length));
+const stripFences = (text) =>
+  stripComments(text).replace(/^(```|~~~)[\s\S]*?^\1/gm, (match) => match.replace(/[^\n]/g, " "));
+const stripCode = (text) => stripFences(text).replace(/`[^`\n]*`/g, (match) => " ".repeat(match.length));
 
 function markdownFiles(root, scratchDirs) {
+  // In a git repository: tracked files plus untracked ones that are not ignored (what CI will check).
+  const listed = git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md"]);
+  if (listed.status === 0) {
+    return [...new Set(listed.stdout.split("\0").filter(Boolean))]
+      .map((relative) => path.join(root, relative))
+      .filter((full) => existsSync(full) && !inScratch(path.relative(root, full), scratchDirs))
+      .filter((full) => !path.relative(root, full).split(path.sep).some((part) => SKIP_DIRS.has(part)))
+      .sort();
+  }
   const out = [];
   const walk = (dir) => {
     for (const name of readdirSync(dir).sort()) {
       const full = path.join(dir, name);
       const relative = path.relative(root, full);
       if (statSync(full).isDirectory()) {
-        if (SKIP_DIRS.has(name) || scratchDirs.some((s) => relative === s || relative.startsWith(s + path.sep))) continue;
+        if (SKIP_DIRS.has(name) || inScratch(relative, scratchDirs)) continue;
         walk(full);
       } else if (name.endsWith(".md")) out.push(full);
     }
@@ -73,33 +104,44 @@ function lineOf(text, index) {
 
 export function checkLinks(root, files, scratchDirs) {
   const problems = [];
-  let count = 0;
+  const found = [];
   const pattern = /!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
   for (const file of files) {
-    const text = stripCode(readFileSync(file, "utf8"));
+    const text = stripCode(read(file));
     for (const match of text.matchAll(pattern)) {
       const raw = match[1];
       if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith("#")) continue;
-      count += 1;
-      const target = decodeURIComponent(raw.split("#")[0].split("?")[0]);
-      const resolved = target.startsWith("/") ? path.join(root, target) : path.resolve(path.dirname(file), target);
-      const where = `${path.relative(root, file)}:${lineOf(text, match.index)}`;
-      const relative = path.relative(root, resolved);
-      if (scratchDirs.some((s) => relative === s || relative.startsWith(s + path.sep))) {
-        problems.push(`${where}: links into git-ignored ${relative.split(path.sep)[0]}/ (${raw}); it breaks on a clean checkout`);
-      } else if (!existsSync(resolved)) {
-        problems.push(`${where}: broken link ${raw}`);
+      const bare = raw.split("#")[0].split("?")[0];
+      let target = bare;
+      try {
+        target = decodeURIComponent(bare);
+      } catch {
+        // a literal "%" (e.g. "100%.md") is not an escape; use the link as written
       }
+      const resolved = target.startsWith("/") ? path.join(root, target) : path.resolve(path.dirname(file), target);
+      found.push({ raw, resolved, where: `${path.relative(root, file)}:${lineOf(text, match.index)}` });
     }
   }
-  return { problems, count };
+  const insideRoot = found
+    .map((link) => path.relative(root, link.resolved))
+    .filter((relative) => relative && !relative.startsWith("..") && !path.isAbsolute(relative));
+  const ignored = gitIgnored(root, [...new Set(insideRoot)]) ?? new Set();
+  for (const { raw, resolved, where } of found) {
+    const relative = path.relative(root, resolved);
+    if (inScratch(relative, scratchDirs) || ignored.has(path.normalize(relative))) {
+      problems.push(`${where}: links into git-ignored ${relative} (${raw}); it breaks on a clean checkout`);
+    } else if (!existsSync(resolved)) {
+      problems.push(`${where}: broken link ${raw}`);
+    }
+  }
+  return { problems, count: found.length };
 }
 
 export function checkDecisions(file, rootForMessages) {
   const problems = [];
   const label = path.relative(rootForMessages, file);
   if (!existsSync(file)) return { problems: [`${label}: decision log not found (scaffold it or pass --decisions)`], ids: new Set() };
-  const lines = stripComments(readFileSync(file, "utf8")).split("\n");
+  const lines = stripComments(read(file)).split("\n");
   const entries = [];
   let current = null;
   lines.forEach((line, index) => {
@@ -152,7 +194,7 @@ export function checkDecisions(file, rootForMessages) {
 export function checkReferences(root, files, ids) {
   const problems = [];
   for (const file of files) {
-    const text = stripCode(readFileSync(file, "utf8"));
+    const text = stripFences(read(file));
     for (const match of text.matchAll(ID)) {
       if (!ids.has(match[0])) {
         problems.push(`${path.relative(root, file)}:${lineOf(text, match.index)}: ${match[0]} is not in the decision log`);
@@ -166,7 +208,7 @@ export function checkStatus(file, rootForMessages) {
   const problems = [];
   const label = path.relative(rootForMessages, file);
   if (!existsSync(file)) return { problems: [`${label}: status file not found (scaffold it or pass --status)`], rows: 0 };
-  const lines = stripComments(readFileSync(file, "utf8")).split("\n");
+  const lines = stripComments(read(file)).split("\n");
   let column = -1;
   let rows = 0;
   const cells = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
@@ -197,7 +239,7 @@ export function countTbd(root, files) {
   for (const file of files) {
     const relative = path.relative(root, file);
     if (!relative.startsWith("design" + path.sep)) continue;
-    const found = (stripCode(readFileSync(file, "utf8")).match(/\[TBD\]/g) || []).length;
+    const found = (stripCode(read(file)).match(TBD) || []).length;
     if (found) counts[relative] = found;
   }
   return counts;

@@ -8,8 +8,11 @@
 
 ## 1. 建工作台
 
+下面命令里的 `<base>` 是 `remake-enhance` 这个 skill 的目录（加载时显示的 Base directory）；命令都在项目根目录
+或工作台目录里运行。项目骨架的 `.gitignore` 已忽略 `tmp/`；工作台不被 Git 忽略时，`workbench_init.py` 什么都不建。
+
 ```bash
-python3 scripts/workbench_init.py tmp/portrait-hd --name portrait-hd
+python3 <base>/scripts/workbench_init.py tmp/portrait-hd --name portrait-hd
 ```
 
 生成的目录：
@@ -28,7 +31,7 @@ tmp/portrait-hd/
   jobs.example.json
 ```
 
-原版锚只从仓库的证据层或运行时素材导出，不在工作台里手抄。脚本不覆盖已存在的文件；目录没被 git 忽略时会报警并返回非零。
+原版锚只从仓库的证据层或运行时素材导出，不在工作台里手抄。脚本不覆盖已存在的文件；工作台的任何部分没被 git 忽略时，它先报错、什么都不建。
 
 确认仓库的忽略规则覆盖工作台目录；仓库里的文档不要链接工作台路径（持续集成环境里没有这些文件）。
 
@@ -94,7 +97,7 @@ tmp/portrait-hd/
 ## 6. 审阅页
 
 ```bash
-python3 scripts/review_page.py --picks picks.json --out review/index.html
+python3 <base>/scripts/review_page.py --picks picks.json --out review/index.html
 ```
 
 - 原版和候选按游戏里的合成方式、相同尺寸并排；
@@ -115,7 +118,7 @@ python3 scripts/review_page.py --picks picks.json --out review/index.html
 ## 7. 自动筛查工具
 
 ```bash
-python3 scripts/loop_check.py runs/hero-01/s101/loop.mp4 --wrap-window 12 --ratio 0.35
+python3 <base>/scripts/loop_check.py runs/hero-01/s101/loop.mp4 --wrap-window 12 --ratio 0.35
 ```
 
 检查循环接缝停顿（接缝附近 12 帧内有一步的运动量小于中位数的 0.35 倍）、单帧闪烁和重复帧。这些都只是提醒：
@@ -128,11 +131,12 @@ python3 scripts/loop_check.py runs/hero-01/s101/loop.mp4 --wrap-window 12 --rati
 ```
 
 1. 工作台的导出脚本把选定的交付件和清单写到 `export/`。交付件按交付格式编码，母带留在工作台。
-2. 仓库里的生成器读 `export/`，复制到素材包目录，写出运行时代码，并做全部硬性检查：编码、轨道、尺寸、帧数、
-   时长、原版哈希、有没有多余或缺失的文件。示例：
+2. 仓库里的生成器（项目自己写）读 `export/`，复制到素材包目录，写出运行时代码，并做全部硬性检查：编码、轨道、
+   尺寸、帧数、时长、原版哈希、有没有多余或缺失的文件。随附示例只做其中与清单有关的部分（原版与交付件哈希、
+   缺失与多余文件、路径越界、时间字段），不复制文件、不检查媒体；复制进项目后按自己的格式补齐：
 
    ```bash
-   node scripts/generate-from-manifest.example.mjs --manifest <hd-manifest.json> --root <project dir> --out <file.generated.ts>
+   node <base>/scripts/generate-from-manifest.example.mjs --manifest <hd-manifest.json> --root <project dir> --out <file.generated.ts>
    ```
 
 3. 更新资源清单（项目自己的资源清单生成命令），让下载门和缓存知道新素材。

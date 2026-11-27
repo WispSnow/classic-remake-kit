@@ -12,7 +12,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 # Capabilities a recipe may require. Keep the keys stable: job files and
 # config files refer to them.
@@ -53,8 +53,28 @@ DEGRADATIONS: dict[str, str] = {
 SECRET_KEY_PATTERN = re.compile(r"(key|token|secret|authorization|password)", re.IGNORECASE)
 
 
+# Inputs a capability cannot work without (checked before anything is submitted).
+CAPABILITY_INPUTS: dict[str, tuple[str, ...]] = {
+    "i2v_first_frame": ("first",),
+    "i2v_first_last": ("first", "last"),
+}
+
+# Top-level keys a job record may carry; anything else is a typo that would silently drop settings.
+JOB_FIELDS = {"id", "task", "inputs", "params", "requires"}
+
+
 class BackendError(RuntimeError):
-    """A backend failed in a way the runner should record and move past."""
+    """A backend failed in a way the runner should record and move past.
+
+    If the provider had already accepted the request, the runner keeps its checkpoint and the next run picks
+    the same request up again instead of paying for a second one.
+    """
+
+    http_status: int | None = None
+
+
+class RemoteJobFailed(BackendError):
+    """The provider reported the accepted request as failed, or no longer knows it: resubmit next time."""
 
 
 @dataclass
@@ -79,14 +99,30 @@ class Job:
     base_dir: str = "."
 
     @staticmethod
-    def from_dict(data: dict[str, Any], base_dir: str = ".") -> "Job":
+    def from_dict(data: Any, base_dir: str = ".") -> "Job":
+        if not isinstance(data, dict):
+            raise ValueError(f"a job must be an object, got {data!r}")
         if "id" not in data or "task" not in data:
             raise ValueError(f"job needs 'id' and 'task': {data!r}")
+        unknown_fields = sorted(key for key in data if key not in JOB_FIELDS and not str(key).startswith("_"))
+        if unknown_fields:
+            raise ValueError(
+                f"job {data['id']}: unknown fields {unknown_fields} (allowed: {', '.join(sorted(JOB_FIELDS))}; "
+                "prefix a note with '_')"
+            )
+        raw_inputs = data.get("inputs") or {}
+        params = data.get("params") or {}
+        requires = data.get("requires") or []
+        if not isinstance(raw_inputs, dict) or not all(isinstance(v, str) for v in raw_inputs.values()):
+            raise ValueError(f"job {data['id']}: 'inputs' must map names to file paths")
+        if not isinstance(params, dict):
+            raise ValueError(f"job {data['id']}: 'params' must be an object")
+        if not isinstance(requires, list):
+            raise ValueError(f"job {data['id']}: 'requires' must be a list")
         inputs = {
             name: path if os.path.isabs(path) else os.path.normpath(os.path.join(base_dir, path))
-            for name, path in (data.get("inputs") or {}).items()
+            for name, path in raw_inputs.items()
         }
-        requires = list(data.get("requires") or [])
         unknown = [cap for cap in requires if cap not in CAPABILITIES]
         if unknown:
             raise ValueError(f"job {data['id']}: unknown capabilities {unknown}")
@@ -94,8 +130,8 @@ class Job:
             id=str(data["id"]),
             task=str(data["task"]),
             inputs=inputs,
-            params=dict(data.get("params") or {}),
-            requires=requires,
+            params=dict(params),
+            requires=list(requires),
             base_dir=base_dir,
         )
 
@@ -130,6 +166,25 @@ class Backend:
     def missing(self, job: Job) -> list[str]:
         return [cap for cap in job.requires if cap not in self.capabilities]
 
+    def validate(self, job: Job, check_files: bool = True) -> list[str]:
+        """Problems that would make run() fail, found without any network call.
+
+        check_files=False skips everything on disk (inputs, workflow files) and only checks the job against
+        the backend's mapping; `caps` uses that, `run` and `--dry-run` check everything.
+        """
+        problems = []
+        for cap in job.requires:
+            for name in CAPABILITY_INPUTS.get(cap, ()):
+                if name not in job.inputs:
+                    problems.append(f"requires {cap} but has no input '{name}'")
+        if "multi_image_ref" in job.requires and len(job.inputs) < 2:
+            problems.append("requires multi_image_ref but has fewer than two inputs")
+        if check_files:
+            for name, path in job.inputs.items():
+                if not os.path.exists(path):
+                    problems.append(f"input '{name}' not found: {path}")
+        return problems
+
     def estimate_cost(self, job: Job) -> float | None:
         """Best-effort USD estimate from config pricing; None when unknown."""
         return None
@@ -138,7 +193,21 @@ class Backend:
         """What makes two runs of the same job comparable (goes into the job hash)."""
         return {"backend": self.name}
 
-    def run(self, job: Job, out_dir: str) -> Result:  # pragma: no cover - interface
+    def run(
+        self,
+        job: Job,
+        out_dir: str,
+        *,
+        resume: dict[str, Any] | None = None,
+        checkpoint: Callable[[dict[str, Any]], None] | None = None,
+    ) -> Result:  # pragma: no cover - interface
+        """Generate into out_dir.
+
+        Call checkpoint(state) as soon as the provider has accepted the request, with whatever is needed to
+        fetch the result later (request id, status URL, seed). When resume is given, it is such a state from
+        an earlier attempt: skip submission and pick that request up. Raise RemoteJobFailed when the provider
+        says the request failed or is unknown, BackendError for anything that a later retry may get past.
+        """
         raise NotImplementedError
 
 

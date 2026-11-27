@@ -87,3 +87,26 @@ test("the illustrative example is refused unless explicitly allowed", () => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /illustrative/);
 });
+
+test("refuses impossible timing values", () => {
+  const root = fixture();
+  const file = path.join(root, "export/hd-manifest.json");
+  const manifest = JSON.parse(readFileSync(file, "utf8"));
+  manifest.entries[0].timing = { frames: -10, fps: 0, narrationMs: "6s" };
+  writeFileSync(file, JSON.stringify(manifest));
+  const result = run(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /timing.frames must be a positive integer/);
+  assert.match(result.stderr, /timing.fps must be above 0/);
+  assert.match(result.stderr, /timing.narrationMs must be a non-negative number/);
+});
+
+test("unknown or valueless arguments are refused instead of swallowed", () => {
+  const root = fixture();
+  const unknown = run(root, ["--import", "tmp/export"]);
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /unknown argument: --import/);
+  const valueless = spawnSync(process.execPath, [script, "--manifest", "--root", root], { encoding: "utf8" });
+  assert.equal(valueless.status, 2);
+  assert.match(valueless.stderr, /--manifest needs a value/);
+});

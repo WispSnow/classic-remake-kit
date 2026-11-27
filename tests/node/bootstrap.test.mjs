@@ -103,9 +103,9 @@ test("the gate reports links, scratch links, dangling ids and status values", ()
     path.join(root, "docs/extra.md"),
     [
       "[ok](release.md) [gone](missing.md) [scratch](../tmp/notes.md) [web](https://example.com)",
-      "See REMAKE-077 for details. `REMAKE-088` in code is ignored.",
+      "See REMAKE-077 for details. `REMAKE-088` in inline code is still a reference.",
       "```",
-      "[not a link](nowhere.md)",
+      "[not a link](nowhere.md) REMAKE-099 in a fenced example",
       "```",
     ].join("\n"),
   );
@@ -114,8 +114,51 @@ test("the gate reports links, scratch links, dangling ids and status values", ()
   assert.match(text, /docs\/extra.md:1: broken link missing.md/);
   assert.match(text, /links into git-ignored tmp\//);
   assert.match(text, /REMAKE-077 is not in the decision log/);
-  assert.doesNotMatch(text, /REMAKE-088|nowhere.md/);
+  assert.match(text, /REMAKE-088 is not in the decision log/);
+  assert.doesNotMatch(text, /REMAKE-099|nowhere.md/);
   assert.match(text, /status "done" must be one of/);
+});
+
+test("a decision log saved with CRLF line endings still passes", () => {
+  const root = freshProject();
+  for (const relative of ["reverse/gdd/rule-decisions.md", "planning/STATUS.md"]) {
+    const file = path.join(root, relative);
+    writeFileSync(file, readFileSync(file, "utf8").replace(/\n/g, "\r\n"));
+  }
+  assert.deepEqual(check(root).problems, []);
+});
+
+test("a literal percent sign in a link is reported, not a crash", () => {
+  const root = freshProject();
+  writeFileSync(path.join(root, "docs/percent.md"), "[一百](100%.md) [好](release.md)\n");
+  const result = check(root);
+  assert.match(result.problems.join("\n"), /docs\/percent.md:1: broken link 100%.md/);
+  writeFileSync(path.join(root, "docs/100%.md"), "ok\n");
+  assert.deepEqual(check(root).problems, []);
+});
+
+test("[TBD] and [TBD：说明] are both counted; inline code is not", () => {
+  const root = freshProject();
+  mkdirSync(path.join(root, "design/stages"), { recursive: true });
+  writeFileSync(
+    path.join(root, "design/stages/s01.md"),
+    "- 提交时点：[TBD]\n- 伤害取整：[TBD：等首关取证]\n- 图例：`[TBD]` 表示未闭合\n",
+  );
+  assert.equal(check(root).tbd[path.join("design", "stages", "s01.md")], 2);
+});
+
+const hasGit = spawnSync("git", ["--version"]).status === 0;
+
+test("inside a git repository, links into any git-ignored path are reported", { skip: !hasGit }, () => {
+  const root = freshProject();
+  assert.equal(spawnSync("git", ["init", "-q"], { cwd: root }).status, 0);
+  mkdirSync(path.join(root, "reverse/work"), { recursive: true });
+  writeFileSync(path.join(root, "reverse/work/capture.png"), "local only");
+  writeFileSync(path.join(root, "reverse/work/notes.md"), "[broken](nowhere.md)\n");
+  writeFileSync(path.join(root, "docs/capture.md"), "[截图](../reverse/work/capture.png)\n");
+  const text = check(root).problems.join("\n");
+  assert.match(text, /docs\/capture.md:1: links into git-ignored reverse\/work\/capture.png/);
+  assert.doesNotMatch(text, /nowhere.md/, "ignored Markdown files are not part of the checkout, so they are not checked");
 });
 
 test("the CLI exits non-zero on problems", () => {

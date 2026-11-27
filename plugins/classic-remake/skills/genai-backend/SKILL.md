@@ -45,7 +45,9 @@ description: Run AI image/video generation for a remake workbench through a plug
 3. 探测连接（不生成）：`python3 <base>/scripts/run_jobs.py check --config genai.json --backend rented`
 4. 先演练、看估价：
    `python3 <base>/scripts/run_jobs.py run --config genai.json --jobs jobs.json --out runs --dry-run --budget-usd 20`
-5. 小样只跑一小组：加 `--only 'portrait/P-0*'`；全量前必须过 `remake-enhance` 的用户决定（E3）。
+   演练会检查输入文件、工作流和绑定，有问题的任务标 `invalid`，不提交。
+5. 小样只跑一小组：加 `--only 'portrait/P-0*'`；全量前必须有 `remake-enhance` 在 E1 退出时落成文件的用户授权
+   （授权范围与预算）。
 6. 结果进 `runs/<job id>/`，每个目录带 `sidecar.json`；用 `remake-enhance` 的 `review_page.py` 做对照页。
 
 `mock` 后端免费演练整条流程（路径、预算、续跑、审阅页），先用它把任务文件跑通。
@@ -57,14 +59,28 @@ description: Run AI image/video generation for a remake workbench through a plug
 - **配置** 描述怎么跑：ComfyUI 后端把任务名映射到工作流模板和绑定表（`"prompt": "6.text"`），
   fal 后端把任务名映射到端点和适配器。`rented` 可以 `templates_from: "local"` 直接复用本地模板。
 - 能力词表与缺能力时的降级做法见 `references/capabilities.md`；`run` 遇到缺能力会跳过并打印降级建议。
+- 某个后端用不到的参数（例如只有托管端点才认的 `resolution`），在它的绑定表里写 `null`：接受并忽略，
+  任务文件不用为不同后端分叉。
+- 任务 ID 决定输出目录。两个 ID 落到同一目录（只差空格／符号或大小写），或一个在另一个的目录里
+  （`hero` 与 `hero/idle`），读任务文件时就报错。
+
+## 续跑与花费
+
+- 提供方接受请求后，请求号立刻记进 `runs/_state/`。之后下载或网络失败，下次运行接着取这一单，不重新提交、
+  不再计费；提供方报告失败或已经不认得这单（例如 ComfyUI 重启），才重新提交。
+- 新一轮先写进 `runs/_partial/`，成功后才替换正式目录；新配方失败时，旧结果原地不动。
+- 预算按“本次运行新提交的估价”累计：已被接受、随后失败的请求照样计入；续取不计。设了预算而估不出价格的任务
+  （配置里没有价格或 `expected_s`）标 `unknown-cost`，不运行。
+- 同一个输出目录同一时间只允许一个运行（`runs/_state/run.lock`）；进程意外退出留下的锁，同一台机器上会自动接管。
 
 ## 不可违反的规则
 
 1. **密钥不进文件。** 配置里只写环境变量名（`key_env`、`headers_env`）；旁注自动去掉疑似密钥的字段。
-2. **密钥不发给存储主机。** 结果文件的 CDN／签名链接一律不带鉴权头下载（脚本已这样做）。
+2. **密钥不发给存储主机。** 结果文件的 CDN／签名链接一律不带鉴权头下载；重定向到另一个源时，脚本会去掉
+   鉴权头；fal 的状态与结果地址不在队列主机上就拒绝发送密钥。
 3. **先演练再花钱。** 全量前 `--dry-run` 看估价，设 `--budget-usd` 上限；价格写在配置里并标核实日期，过期就重查。
 4. **成品就是真值。** 托管模型可能悄悄更新，固定种子也不保证将来能复现；接受的结果连同旁注归档，
-   不靠“以后再跑一遍”。配方变了，旧结果自动移到 `_superseded/`，不覆盖。
+   不靠“以后再跑一遍”。配方变了，新结果成功后旧结果移到 `_superseded/`，不覆盖。
 5. **上传原版素材前读条款。** 平台是否拿输入训练、保留多久；模型许可（含地域条款）跟着输出走，
    不因为在云端跑就消失。见 `references/cloud-safety.md`。
 6. **自动指标只筛查。** 后端换了，审阅标准不变：人看过才算数。

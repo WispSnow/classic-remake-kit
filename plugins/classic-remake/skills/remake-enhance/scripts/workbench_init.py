@@ -5,7 +5,8 @@
 
 Creates tools/ runs/ review/ export/ archive/ inputs/ plus plan.md, picks.json,
 README.md, and copies the genai-backend example config/jobs when found. Never
-overwrites existing files. Warns when the folder is not ignored by git: raw
+overwrites existing files. Inside a git repository it first checks that every
+part of the workbench is ignored and creates nothing if one is not: raw
 generations, review pages and paid outputs must not enter the repository.
 """
 
@@ -67,25 +68,45 @@ README = """# {name} 工作台
 """
 
 
-def git_ignored(path: str) -> bool | None:
+def _existing_ancestor(path: str) -> str:
+    current = os.path.abspath(path)
+    while not os.path.isdir(current):
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    return current
+
+
+def not_ignored(root: str) -> list[str] | None:
+    """Workbench paths git would track; None when root is not inside a git work tree (or git is missing)."""
+    probes = ["plan.md", "picks.json", "README.md", "genai.json", "jobs.example.json"]
+    probes += [f"{folder}/probe" for folder in FOLDERS]
+    cwd = _existing_ancestor(root)
+    # Relative to cwd: absolute paths can differ from git's view by a symlink (macOS /var -> /private/var).
+    paths = [os.path.relpath(os.path.join(root, probe), cwd) for probe in probes]
     try:
         result = subprocess.run(
-            ["git", "check-ignore", "-q", path], cwd=os.path.dirname(os.path.abspath(path)) or ".", capture_output=True
+            ["git", "check-ignore", "--stdin", "-z"],
+            cwd=cwd,
+            input="\0".join(paths) + "\0",
+            capture_output=True,
+            text=True,
         )
     except FileNotFoundError:
         return None
-    if result.returncode == 0:
-        return True
-    if result.returncode == 1:
-        return False
-    return None  # not a git repository
+    if result.returncode not in (0, 1):
+        return None  # not a git repository
+    ignored = {os.path.normpath(p) for p in result.stdout.split("\0") if p}
+    return [probe for probe, path in zip(probes, paths) if os.path.normpath(path) not in ignored]
 
 
 def write_once(path: str, content: str, created: list[str]) -> None:
-    if os.path.exists(path):
+    try:
+        with open(path, "x", encoding="utf-8") as handle:  # "x": never replace a file someone else just made
+            handle.write(content)
+    except FileExistsError:
         return
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write(content)
     created.append(path)
 
 
@@ -96,6 +117,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     root = os.path.abspath(args.dir)
+    tracked = not_ignored(root)
+    if tracked:
+        shown = ", ".join(probe.removesuffix("probe") for probe in tracked)
+        print(
+            f"ERROR: {os.path.relpath(root)} is not git-ignored ({shown}). Add it (e.g. 'tmp/') to .gitignore first: "
+            "raw outputs, review pages and paid results must stay out of the repository. Nothing was created.",
+            file=sys.stderr,
+        )
+        return 1
     created: list[str] = []
     for folder in FOLDERS:
         path = os.path.join(root, folder)
@@ -122,14 +152,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"created {os.path.relpath(path)}")
     if not created:
         print("nothing to create; workbench already exists")
-    ignored = git_ignored(os.path.join(root, "plan.md"))
-    if ignored is False:
-        print(
-            f"WARNING: {os.path.relpath(root)} is not git-ignored. Add it (e.g. 'tmp/') to .gitignore "
-            "before generating: raw outputs and paid results must stay out of the repository.",
-            file=sys.stderr,
-        )
-        return 1
+    if tracked is None:
+        print("note: not inside a git repository; make sure this folder never gets committed", file=sys.stderr)
     return 0
 
 

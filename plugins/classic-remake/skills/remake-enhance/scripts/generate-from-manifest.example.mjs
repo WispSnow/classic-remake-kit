@@ -11,8 +11,13 @@
 // - every deliverable exists under --assets (default: the manifest's folder)
 //   and matches its sha256 when one is given;
 // - no file under --assets is left unreferenced (dotfiles and the manifest excepted);
-// - no path escapes its base folder.
+// - no path escapes its base folder;
+// - timing, when present, is an object of non-negative numbers (frames a positive integer, fps above 0).
+// It does NOT copy files into the asset pack (`--import` in the method docs) or inspect media (codec, tracks,
+// size, frame count, duration): those depend on the project's formats and belong in the project's own generator.
 // Copy this file into the project and adapt the output shape; keep the refusals.
+
+const KNOWN_FLAGS = new Set(["--manifest", "--root", "--out", "--assets"]);
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -27,7 +32,11 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     if (flag === "--allow-illustrative") args.allowIllustrative = true;
-    else if (flag.startsWith("--")) args[flag.slice(2)] = argv[(i += 1)];
+    else if (KNOWN_FLAGS.has(flag) && i + 1 < argv.length && !argv[i + 1].startsWith("--")) args[flag.slice(2)] = argv[(i += 1)];
+    else {
+      console.error(KNOWN_FLAGS.has(flag) ? `${flag} needs a value` : `unknown argument: ${flag}`);
+      process.exit(2);
+    }
   }
   for (const required of ["manifest", "root", "out"]) {
     if (!args[required]) {
@@ -102,6 +111,22 @@ export function check(manifest, { root, assets, manifestPath = null, allowIllust
         else if (sha256(filePath) !== file.sha256) problems.push(`${label}: ${file.path} does not match its sha256`);
       }
       files.push({ role, path: file.path.split(path.sep).join("/"), sha256: file.sha256 ?? sha256(filePath) });
+    }
+    if (entry.timing !== undefined) {
+      const timing = entry.timing;
+      if (typeof timing !== "object" || timing === null || Array.isArray(timing)) {
+        problems.push(`${label}: timing must be an object`);
+      } else {
+        for (const [key, value] of Object.entries(timing)) {
+          if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+            problems.push(`${label}: timing.${key} must be a non-negative number, got ${JSON.stringify(value)}`);
+          }
+        }
+        if ("frames" in timing && !(Number.isInteger(timing.frames) && timing.frames > 0)) {
+          problems.push(`${label}: timing.frames must be a positive integer`);
+        }
+        if ("fps" in timing && !(typeof timing.fps === "number" && timing.fps > 0)) problems.push(`${label}: timing.fps must be above 0`);
+      }
     }
     entries.push({ id: entry.id, original: original.path, files, timing: entry.timing ?? null });
   }

@@ -30,7 +30,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
         dry_run=args.dry_run,
         only=args.only,
     )
-    statuses = ["done", "cached", "planned", "failed", "missing-capability", "unsupported-task", "over-budget"]
+    statuses = [
+        "done", "cached", "planned", "failed", "invalid", "missing-capability", "unsupported-task", "over-budget", "unknown-cost",
+    ]
     counts = ", ".join(f"{status} {summary.count(status)}" for status in statuses if summary.count(status))
     print(f"\nbackend={getattr(backend, 'label', backend.name)}  {counts or 'nothing to do'}")
     if args.dry_run:
@@ -52,8 +54,20 @@ def _cmd_caps(args: argparse.Namespace) -> int:
     if args.jobs:
         print()
         for job in load_jobs(args.jobs):
-            able = [n for n, b in backends.items() if b.supports_task(job.task) and not b.missing(job)]
+            able: list[str] = []
+            blocked: list[str] = []
+            for name, backend in backends.items():
+                if not backend.supports_task(job.task) or backend.missing(job):
+                    continue
+                # Files are not checked here (inputs may not exist yet); `run --dry-run` checks everything.
+                problems = backend.validate(job, check_files=False)
+                if problems:
+                    blocked.append(f"  ✗ {name}: {problems[0]}")
+                else:
+                    able.append(name)
             print(f"{job.id}: {', '.join(able) if able else 'no configured backend can run this job'}")
+            for line in blocked:
+                print(line)
     return 0
 
 

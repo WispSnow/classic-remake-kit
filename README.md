@@ -93,7 +93,7 @@ claude plugin validate plugins/classic-remake
 - 本仓库不含任何原版游戏素材；示例里的路径、哈希和 ID 都是虚构的。
 - 云平台的接口、价格和条款变化很快：文中的已核实事实都标了日期，正式使用前请重新核实。
 - 上传原版素材到第三方平台、使用生成模型之前，先读平台条款与模型许可（含地域条款），见
-  `genai-backend/references/cloud-safety.md`。
+  [`cloud-safety.md`](plugins/classic-remake/skills/genai-backend/references/cloud-safety.md)。
 
 ## 许可
 
