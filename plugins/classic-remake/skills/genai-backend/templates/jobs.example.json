@@ -1,0 +1,42 @@
+{
+  "_comment": "Paths are relative to this file. Params starting with '_' are notes: kept in the sidecar, never sent to a provider, not part of the job hash.",
+  "jobs": [
+    {
+      "id": "portrait/P-01/still/s9001",
+      "task": "image_edit",
+      "inputs": { "image": "inputs/P-01_epx4.png", "ref": "inputs/P-01_textcard.png" },
+      "params": {
+        "prompt": "Repaint as a detailed anime illustration of a young woman. Keep the pose, outfit, colours and framing exactly. Add nothing.",
+        "seed": 9001,
+        "_why": "pilot round 2, seed sweep 9001-9003"
+      },
+      "requires": ["image_edit", "multi_image_ref"]
+    },
+    {
+      "id": "portrait/P-01/idle/s9101",
+      "task": "i2v",
+      "inputs": { "first": "picks/P-01_still.png", "last": "picks/P-01_still.png" },
+      "params": {
+        "prompt": "She breathes calmly and blinks once; hair sways slightly. Static camera.",
+        "seed": 9101,
+        "duration": 5,
+        "resolution": "768P"
+      },
+      "requires": ["i2v_first_last"]
+    },
+    {
+      "id": "fx/fire-1/clip/s7001",
+      "task": "i2v",
+      "inputs": { "first": "keys/fire-1_k00.png", "k1": "keys/fire-1_k03.png", "k2": "keys/fire-1_k07.png" },
+      "params": {
+        "prompt": "A fireball swells into a mushroom cloud and fades to black smoke. Static camera, black background.",
+        "seed": 7001,
+        "length": 37,
+        "k1_frame": 12,
+        "k2_frame": 28,
+        "_why": "every original frame is pinned at its start tick (2 video frames per native tick)"
+      },
+      "requires": ["i2v_mid_keyframes"]
+    }
+  ]
+}

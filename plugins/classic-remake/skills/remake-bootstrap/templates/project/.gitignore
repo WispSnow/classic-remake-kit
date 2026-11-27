@@ -1,0 +1,14 @@
+# 原物与可重建的取证产物不进 Git（是否公开由 P0 的分发策略决定，按需调整）
+ref/original/
+reverse/work/
+reverse/extracted/
+reverse/renders/
+
+# 构建与测试产物
+node_modules/
+dist/
+release/
+artifacts/
+test-results/
+playwright-report/
+coverage/

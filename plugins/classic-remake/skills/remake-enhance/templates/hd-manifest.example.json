@@ -1,0 +1,46 @@
+{
+  "kind": "hd-manifest",
+  "version": 1,
+  "illustrative": true,
+  "layer": "portraits-hd",
+  "notes": "示意清单，不是任何项目的真实记录：哈希全是假的（64 个 0 或 f），ID、路径和帧数都是举例。字段约定：original.path 相对项目根目录，original.sha256 是原版素材的哈希，原版一变生成器就拒绝；files[].path 相对本清单所在目录，files[].sha256 是交付件哈希，role 是自由字符串（例如 idle、mouth、red-eyes、poster）；timing 可选，数值自由（帧数、帧率、旁白毫秒、帧起点等），生成器按需核对；provenance 只作说明，指向工作台里的旁注，生成器不读取。回退粒度、编码参数等说明写在这里或项目自己的规格里，不要往 entries 里加字段。",
+  "entries": [
+    {
+      "id": "portrait/hero-01",
+      "original": {
+        "path": "public/assets/original/portraits/hero-01.png",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "files": [
+        {
+          "path": "portraits/hero-01/loop.mp4",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "role": "idle"
+        },
+        {
+          "path": "portraits/hero-01/poster.webp",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "role": "poster"
+        }
+      ],
+      "timing": { "frames": 124, "fps": 24 },
+      "provenance": "runs/hero-01/sidecar.json"
+    },
+    {
+      "id": "story/scene-01",
+      "original": {
+        "path": "public/assets/original/story/scene-01.png",
+        "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "files": [
+        {
+          "path": "story/scene-01/shot.mp4",
+          "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "role": "one-shot"
+        }
+      ],
+      "timing": { "frames": 180, "fps": 30, "narrationMs": 6000 },
+      "provenance": "runs/scene-01/sidecar.json"
+    }
+  ]
+}

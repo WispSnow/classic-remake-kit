@@ -1,0 +1,77 @@
+{
+  "_comment": "Copy into the workbench as genai.json. Node ids in 'bind' are placeholders: open your API-format workflow and use its real node ids. Secrets never go in this file: headers_env / key_env name environment variables.",
+  "default_backend": "local",
+  "budget_usd": 20,
+  "backends": {
+    "local": {
+      "type": "comfyui",
+      "base_url": "http://127.0.0.1:8188",
+      "poll_interval_s": 2,
+      "timeout_s": 3600,
+      "templates": {
+        "image_edit": {
+          "graph": "graphs/image_edit_api.json",
+          "bind": { "prompt": "6.text", "seed": "3.seed", "image": "10.image", "ref": "11.image" },
+          "outputs": ["9"],
+          "provides": ["image_edit", "multi_image_ref"],
+          "expected_s": 25
+        },
+        "i2v": {
+          "graph": "graphs/i2v_keyframes_api.json",
+          "bind": {
+            "prompt": "20.text",
+            "seed": "21.seed",
+            "length": "22.length",
+            "first": "30.image",
+            "last": "31.image",
+            "k1": "32.image",
+            "k1_frame": "33.frame_idx",
+            "k2": "34.image",
+            "k2_frame": "35.frame_idx"
+          },
+          "outputs": ["40"],
+          "provides": ["i2v_first_frame", "i2v_first_last", "i2v_mid_keyframes", "motion_context"],
+          "expected_s": 600
+        }
+      }
+    },
+    "rented": {
+      "_comment": "Tier A: a rented GPU running the same ComfyUI and workflows. Reach it through an SSH tunnel, e.g. ssh -N -L 18188:127.0.0.1:8188 <user>@<rented host>, so ComfyUI never listens on a public port.",
+      "type": "comfyui",
+      "base_url": "http://127.0.0.1:18188",
+      "templates_from": "local",
+      "price_per_hour_usd": 0.0
+    },
+    "hosted-comfy": {
+      "_comment": "A ComfyUI-compatible host that exposes the standard /prompt, /history, /upload/image, /view endpoints behind a token. Verify the host's API first; Comfy Cloud's own API differs (see references/backends.md).",
+      "type": "comfyui",
+      "base_url": "https://comfy.example.invalid",
+      "headers_env": { "Authorization": "Bearer ${COMFY_HOST_TOKEN}" },
+      "templates_from": "local"
+    },
+    "fal": {
+      "_comment": "Tier C. Prices and schemas checked on fal's model pages on 2026-11-26; re-check before a full run.",
+      "type": "fal",
+      "key_env": "FAL_KEY",
+      "models": {
+        "image_edit": {
+          "endpoint": "fal-ai/qwen-image-edit-2511",
+          "adapter": "qwen_image_edit",
+          "price": { "usd_per_megapixel": 0.03 },
+          "verified": "2026-11-26"
+        },
+        "i2v": {
+          "endpoint": "minimax/h3/image-to-video",
+          "adapter": "h3_i2v",
+          "price": { "usd_per_second": { "480P": 0.05, "768P": 0.06, "2K": 0.13, "4K": 0.16 } },
+          "verified": "2026-11-26"
+        }
+      }
+    },
+    "mock": {
+      "_comment": "Free rehearsal: copies inputs or writes placeholder PNGs.",
+      "type": "mock",
+      "cost_per_job_usd": 0.0
+    }
+  }
+}
