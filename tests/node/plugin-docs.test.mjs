@@ -63,7 +63,8 @@ test("no private data or local paths in shipped files", () => {
     [/\/home\/[a-z][\w-]*\//, "absolute Linux home path"],
     [/[\w.+-]+@[\w-]+\.(com|me|org|net|io)\b/, "email address"],
     [/\b(?:192\.168|10\.\d+|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+\b/, "private network address"],
-    [/angel2-assets|WispSnow|ubuntu-ws/i, "private repository or host name"],
+    // This repository is public under WispSnow; any other repository of that account stays out.
+    [/angel2-assets|WispSnow(?!\/classic-remake-kit(?![\w-]))|ubuntu-ws/i, "private repository or host name"],
     [/\b(?:sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b/, "credential-looking token"],
   ];
   const hits = [];

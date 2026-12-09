@@ -43,9 +43,11 @@
 在 Claude Code 里：
 
 ```text
-/plugin marketplace add <本仓库的本地路径或 git 地址>
+/plugin marketplace add WispSnow/classic-remake-kit
 /plugin install classic-remake@classic-remake-kit
 ```
+
+修改本插件时，把第一行换成本地克隆的路径，就能直接试用未发布的改动。
 
 装好后 skill 会按描述自动触发，也可以直接点名，例如 `/classic-remake:remake-bootstrap`。
 
