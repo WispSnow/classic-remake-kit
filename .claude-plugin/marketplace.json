@@ -5,13 +5,13 @@
   },
   "metadata": {
     "description": "A two-round method for remaking classic games: evidence-driven reproduction first, optional modern enhancement second.",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "plugins": [
     {
       "name": "classic-remake",
       "description": "Skills for remaking a classic game: project bootstrap, the round-1 evidence-to-acceptance loop, round-2 optional enhancement layers, and pluggable AI generation backends (local ComfyUI, rented GPU, hosted APIs).",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "author": {
         "name": "Ziyu Shen"
       },

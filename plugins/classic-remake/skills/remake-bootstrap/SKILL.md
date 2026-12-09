@@ -51,7 +51,8 @@ node <base>/scripts/scaffold.mjs --target <项目目录> --title "<游戏名>" -
 ```
 
 脚本把 `templates/project/**` 复制进项目：已存在的文件一律跳过，不覆盖；`{{GAME_TITLE}}`、
-`{{PROJECT_SLUG}}`、`{{DATE}}` 替换成实际值。生成的主要文件：
+`{{PROJECT_SLUG}}`、`{{DATE}}` 替换成实际值。文档门禁和编号脚本原样复制进项目的 `scripts/`，检出仓库的人
+不必安装本插件。生成的主要文件：
 
 ```text
 AGENTS.md                      # 协作规范，代理工具与人共用的唯一一份
@@ -67,8 +68,12 @@ design/templates/system-spec.md
 planning/STATUS.md             # 唯一的状态真值表
 planning/ROADMAP.md
 planning/RISKS.md
+planning/milestones/M01-first-slice.md  # 里程碑文件：文件头的状态与状态表一致
 tests/README.md                # 源码到测试的责任映射
 docs/release.md                # 发布骨架：渠道、版本、回滚
+scripts/check-contracts.mjs    # 文档门禁
+scripts/next-id.mjs            # 决定编号分配
+scripts/setup-worktree.sh      # 新 worktree 第一步：补链主检出里被忽略的证据
 ```
 
 ### 3.2 填写协作规范和真值文档
@@ -85,15 +90,44 @@ docs/release.md                # 发布骨架：渠道、版本、回滚
 ### 3.3 接上文档门禁
 
 ```bash
-node <base>/scripts/check-contracts.mjs --root <项目目录>
+node scripts/check-contracts.mjs
 ```
 
-建议把脚本复制到项目自己的 `scripts/` 下，再接进 `package.json` 的 `docs:check` 和 CI，这样检出仓库的人
-不必安装本插件。它检查决定日志的格式与编号、状态表的取值和文档内的相对链接；在 Git 仓库里，指向被忽略路径
-（`reverse/work/`、`tmp/` 等）的链接也算错，因为干净检出里没有这些文件。具体规则以脚本输出为准。
-门禁从第一天就跑，不要等到第一百条决定才补。
+把它接进项目的 `docs:check` 和 CI。它检查：
 
-### 3.4 守住四条底线
+- 决定日志的格式、编号唯一与递增、六个字段的取值，以及每个被引用的 `REMAKE-NNN` 都在日志里；
+- 状态表的取值；里程碑文件头的状态与状态表那一行一致，同一时间最多一个里程碑在实现中；
+- 文档内的相对链接。在 Git 仓库里，指向被忽略路径（`reverse/work/`、`tmp/` 等）的链接也算错，因为干净检出里
+  没有这些文件。例外是 `--evidence` 列出的维护者证据目录（默认 `ref/original/`、`reverse/extracted/`、
+  `reverse/renders/`）：本机有这个目录时照常检查，没有时跳过并计数。
+
+具体规则以脚本输出为准。门禁从第一天就跑，不要等到第一百条决定才补。
+
+**接入已有项目**时不要先改写旧文档去迎合门禁——旧决定条目保持原文。用下面三个开关让门禁从现在起生效：
+
+| 开关 | 作用 |
+| --- | --- |
+| `--legacy-before REMAKE-NNN` | 编号小于它的旧条目只查标题和重号，不查字段与顺序；旧日志里的范围标题 `### REMAKE-097～100：标题` 按其中每个编号登记。新条目从这个编号起照常严格检查 |
+| `--status-vocabulary both` | 状态表沿用里程碑细状态（`implemented`、`specified` 等）时使用；`milestone` 只认细状态 |
+| `--evidence <目录,…>` | 换成本项目实际的证据目录，例如逐条列出 `reverse/.gitignore` 里的目录 |
+
+### 3.4 决定编号与并行工作区
+
+占用新的决定编号时用脚本，不要手数：
+
+```bash
+node scripts/next-id.mjs --claim "标题"
+```
+
+它在所有 worktree 的工作副本（含未提交的条目）、所有本地与远程分支，以及各 worktree 未提交的改动和未追踪的
+文本里找最大编号，把下一个号打印出来；`--claim` 立刻在决定日志末尾写入条目骨架，其他 worktree 再跑就能看见。
+骨架的字段是 `[TBD]`，填完之前门禁不会通过。同一编号在不同 worktree 里标题不同时，它会警告：已经撞号了。
+证据编号等其他序列用 `--prefix BAT --file reverse/gdd/evidence-register.md`。
+
+新建 worktree 的第一步是 `bash scripts/setup-worktree.sh`：它把主检出里被忽略的原物、取证产物链接过来，并登记进
+共享的排除列表，否则生成器、门禁和内容测试会像回归一样整片失败。可写目录（`reverse/work/`、`tmp/`）不链接。
+
+### 3.5 守住四条底线
 
 1. **原物只读。** `ref/original/` 不作为任何工具或模拟器的写入目标；实验在 `reverse/work/` 的可重建副本里做。
 2. **先证据，后代码。** 规则先进证据登记和原版 GDD，再进设计合同，最后才实现；代码不能反过来成为原版事实。

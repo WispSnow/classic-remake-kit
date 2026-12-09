@@ -1,6 +1,6 @@
 {
   "name": "classic-remake",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Skills for remaking a classic game: project bootstrap, the round-1 evidence-to-acceptance loop, round-2 optional enhancement layers, and pluggable AI generation backends (local ComfyUI, rented GPU, hosted APIs).",
   "author": {
     "name": "Ziyu Shen"

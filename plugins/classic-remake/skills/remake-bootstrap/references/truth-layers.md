@@ -105,11 +105,14 @@ frozen → specified → authorized → in-progress → implemented → verified
 | `verified` | `verified` | |
 | `accepted` | `accepted` | |
 
-README、ROADMAP 和仪表盘里的进度由状态表生成或校验，不另行手写。
+README、ROADMAP 和仪表盘里的进度由状态表生成或校验，不另行手写。里程碑文件放在 `planning/milestones/`，
+文件头写 `状态：`<细状态>``；文档门禁核对它和状态表那一行一致（细状态原样或按上表折算），并要求同一时间最多一个
+里程碑处在 `authorized`、`in-progress` 或 `implemented`。
 
 ## 7. 决定编号
 
 - 编号格式 `REMAKE-NNN`，三位以上数字，按时间递增；
-- 编号由脚本分配，或在占号前检查所有并行工作区的未提交改动——本项目两个并行会话抢过同一个编号；
+- 编号由 `scripts/next-id.mjs` 分配：它查所有 worktree 的未提交改动和所有分支，`--claim` 立刻写入条目骨架——
+  本项目两个并行会话抢过同一个编号；
 - 门禁检查重号和悬空引用（状态表、合同里引用了日志中不存在的编号）；
 - 改变规则或存档语义的决定，同时升级存档身份并写迁移。

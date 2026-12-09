@@ -5,14 +5,17 @@
 //
 // Never overwrites: files that already exist are reported and left alone, so it
 // is safe to rerun on a project that has started. Placeholders {{GAME_TITLE}},
-// {{PROJECT_SLUG}} and {{DATE}} are replaced in every copied file.
+// {{PROJECT_SLUG}} and {{DATE}} are replaced in every copied template file.
+// check-contracts.mjs and next-id.mjs are also copied into the project's scripts/.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-const TEMPLATE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "templates", "project");
+const SCRIPT_ROOT = path.dirname(fileURLToPath(import.meta.url));
+const TEMPLATE_ROOT = path.resolve(SCRIPT_ROOT, "..", "templates", "project");
+const PROJECT_SCRIPTS = ["check-contracts.mjs", "next-id.mjs"];
 
 function parseArgs(argv) {
   const args = { dryRun: false };
@@ -82,6 +85,20 @@ export function scaffold({ target, title, slug, date, dryRun = false }) {
     }
     created.push(relative);
   }
+  // The gate and the number allocator are copied verbatim, so a checkout runs them without the plugin installed.
+  for (const name of PROJECT_SCRIPTS) {
+    const relative = path.join("scripts", name);
+    const destination = path.join(root, relative);
+    if (existsSync(destination)) {
+      skipped.push(relative);
+      continue;
+    }
+    if (!dryRun) {
+      mkdirSync(path.dirname(destination), { recursive: true });
+      copyFileSync(path.join(SCRIPT_ROOT, name), destination);
+    }
+    created.push(relative);
+  }
   return { root, values, created, skipped, leftovers };
 }
 
@@ -97,10 +114,11 @@ function main() {
       ` — title "${result.values.GAME_TITLE}", slug "${result.values.PROJECT_SLUG}", date ${result.values.DATE}`,
   );
   if (!args.dryRun) {
-    console.log("next: fill AGENTS.md and planning/STATUS.md, then run check-contracts.mjs --root " + JSON.stringify(result.root));
+    console.log("next: fill AGENTS.md and planning/STATUS.md, then run node scripts/check-contracts.mjs in " + JSON.stringify(result.root));
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Compare real paths: on macOS the temp folder (/var -> /private/var) and any symlinked checkout differ otherwise.
+if (process.argv[1] && realpathSync(path.resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
   main();
 }

@@ -20,7 +20,7 @@
 const KNOWN_FLAGS = new Set(["--manifest", "--root", "--out", "--assets"]);
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -201,6 +201,7 @@ function main() {
   console.log(`wrote ${path.relative(process.cwd(), out)} (${entries.length} entries)`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Compare real paths: on macOS the temp folder (/var -> /private/var) and any symlinked checkout differ otherwise.
+if (process.argv[1] && realpathSync(path.resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
   main();
 }

@@ -27,5 +27,8 @@ Baseline → Slice → Consolidate → Close Core → Scale → Harden → Ship 
 
 ## 里程碑
 
-[TBD：按“首次建立并验收一种能力”组织里程碑，例如首个部署、首个状态生命周期、首个特殊目标、首个跨关存档，
-而不是只按关卡编号排列。]
+每个里程碑一个文件，放在 [`milestones/`](milestones/)，从 [`M01-first-slice.md`](milestones/M01-first-slice.md) 开始。
+里程碑按“首次建立并验收一种能力”组织，例如首个部署、首个状态生命周期、首个特殊目标、首个跨关存档，而不是只按
+关卡编号排列。状态只写在里程碑文件头和 [`STATUS.md`](STATUS.md)，文档门禁核对两者一致；本文件不写状态。
+
+[TBD：列出 M01 之后的里程碑和各自要首次建立的能力。]

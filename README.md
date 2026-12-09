@@ -19,7 +19,7 @@
 
 | Skill | 什么时候用 | 带的工具 |
 | --- | --- | --- |
-| `remake-bootstrap` | 新开一个重制项目；或已有代码但原版事实、产品决定和实现混在一起 | `scaffold.mjs` 生成仓库骨架（不覆盖已有文件）；`check-contracts.mjs` 文档门禁 |
+| `remake-bootstrap` | 新开一个重制项目；或已有代码但原版事实、产品决定和实现混在一起 | `scaffold.mjs` 生成仓库骨架（不覆盖已有文件）；`check-contracts.mjs` 文档门禁（可接入已有项目）；`next-id.mjs` 跨 worktree 分配决定编号；`setup-worktree.sh` 模板 |
 | `remake-slice` | 第一轮：规则、关卡、存档、AI、平衡、发布、1.0 门 | P0–P10 阶段、切片闭环、证据、规则集、架构、测试、多会话、DOS 取证等参考 |
 | `remake-enhance` | 第二轮：可选现代内容的提案、小样、批量、审阅、导入、集成 | `workbench_init.py`、`review_page.py`、`loop_check.py`、`generate-from-manifest.example.mjs` |
 | `genai-backend` | 决定生成在哪里跑；没有本地显卡或 ComfyUI；批量跑重绘／视频任务 | `run_jobs.py`：可续跑、旁注、预算上限、能力矩阵；后端 `comfyui`／`fal`／`mock` |
@@ -53,7 +53,8 @@
 
 ## 依赖
 
-- Node.js 18 或更新（`scaffold.mjs`、`check-contracts.mjs`、清单生成器示例）；
+- Node.js 18 或更新（`scaffold.mjs`、`check-contracts.mjs`、`next-id.mjs`、清单生成器示例）；
+- Git 与 bash（`next-id.mjs` 扫描 worktree 和分支、`setup-worktree.sh`；不在 Git 仓库里时 `next-id.mjs` 只读决定日志）；
 - Python 3.10 或更新，只用标准库（工作台、审阅页、生成后端）；
 - ffmpeg（仅 `loop_check.py`）；
 - 使用云端后端时，对应平台的账号与 API key（只放环境变量）。
@@ -87,6 +88,8 @@ node --test tests/node/
 ```bash
 claude plugin validate plugins/classic-remake
 ```
+
+参考项目每发布一个版本就同步一次，节奏和同步记录见 [`MAINTAINING.md`](MAINTAINING.md)。
 
 测试不联网、不需要 GPU：ComfyUI 和 fal 都用进程内的假服务器模拟。
 

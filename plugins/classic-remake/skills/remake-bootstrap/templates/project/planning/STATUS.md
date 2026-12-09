@@ -17,6 +17,10 @@
 - `frozen`：未授权，禁止实现；
 - `cancelled`：已取消，备注写明原因和日期，保留这一行。
 
+以里程碑编号开头的行（例如 `M01`）要和 [`milestones/`](milestones/) 里对应文件头的状态一致：写细状态本身，
+或按 `frozen → specified → authorized → in-progress → implemented → verified → accepted` 折算成上面的取值
+（`specified`、`authorized` 折算为 `planned`，`implemented` 折算为 `in-progress`）。同一时间最多一个里程碑在实现中。
+
 `verified` 不等于 `accepted`：自动门禁只证明合同没有漂移，节奏、手感和最终接受要由人在普通入口试玩判断。
 任何发布说明或 README 都不得把 `verified` 写成 `accepted`。
 
@@ -29,7 +33,7 @@
 | P2 逆向编译管线 | `planned` | 只解析首个切片实际消费的格式 |
 | P3 证据层 | `planned` | 证据登记、置信等级、内容覆盖矩阵 |
 | P4 规则集与决定日志 | `planned` | 规则集政策表、决定编号分配与检查 |
-| 首个垂直切片 | `frozen` | 授权后改为 `planned`，并在备注写明授权日期与范围 |
+| [M01 首个垂直切片](milestones/M01-first-slice.md) | `frozen` | 授权后改为 `planned`（里程碑文件写 `authorized`），并在备注写明授权日期与范围 |
 
 ## 最近变更
 

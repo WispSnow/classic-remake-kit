@@ -104,7 +104,7 @@ Proposal → Pilot → Decide → Batch → Screen → Review → Import → Int
 | E0–E7 的进入／退出条件、单项验收清单、第二轮启动检查表 | [`references/lifecycle.md`](references/lifecycle.md) |
 | 九条不变量的细节与反例 | [`references/invariants.md`](references/invariants.md) |
 | 工作台目录、续跑、旁注、版本绑定、挑选、归档、导入链 | [`references/workbench.md`](references/workbench.md) |
-| 运行时可选层：偏好、下载、回退、时钟、合成、清单钉住 | [`references/runtime-patterns.md`](references/runtime-patterns.md) |
+| 运行时可选层：偏好、下载、回退、时钟、合成、清单钉住、媒体与音频的浏览器陷阱 | [`references/runtime-patterns.md`](references/runtime-patterns.md) |
 | 按媒体的方法卡：音乐、语音、肖像、剧情画面、特效、编码 | [`references/method-cards.md`](references/method-cards.md) |
 | AI 失真清单、审阅、否决与取消、许可、披露、归档 | [`references/review-and-licensing.md`](references/review-and-licensing.md) |
 | 本项目的时间线、数字、返工和应当前移的工作 | [`references/case-study.md`](references/case-study.md) |

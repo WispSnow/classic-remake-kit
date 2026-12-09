@@ -74,7 +74,7 @@ raw bytes → extracted records → decoded structures → normalized machine JS
 规则至少分为 `originalFacts`、`stableRemake`、`legacyStrict`、`modProfile`；每个偏离原版的决定都有稳定编号。
 立项时就写清规则集政策表，见 [`rulesets.md`](rulesets.md)。
 
-**退出条件：** 规则集政策表写好；决定编号由脚本分配，重号和悬空引用由门禁检查。
+**退出条件：** 规则集政策表写好；决定编号由脚本分配（骨架自带 `scripts/next-id.mjs`），重号和悬空引用由门禁检查。
 
 <a id="p5"></a>
 ## P5：规格先于解冻
